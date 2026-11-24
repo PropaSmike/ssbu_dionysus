@@ -189,6 +189,7 @@ mod stage_select_slice;
 mod stage_transaction;
 mod text_patch;
 mod thread_context;
+mod tls_keys;
 mod clone_vtables;
 mod smashline_vtables;
 mod settings;
@@ -4987,6 +4988,7 @@ pub fn main() {
     upgrade::stop_if_old_plugin_installed();
     upgrade::carry_old_folder();
     skyline::println!("[dionysus] init (SSBU {})", game::version().name());
+    tls_keys::install();
     report_smashline_name_support();
     common_vtables::note_smashline();
     unsafe { smashline_vtables::install() };
