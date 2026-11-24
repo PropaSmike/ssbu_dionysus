@@ -127,13 +127,17 @@ pub(crate) fn request_module(kind: i32) {
     let Some(ai) = chosen(kind) else {
         return;
     };
-    if let Ok(mut held) = REQUESTED.lock() {
-        if held.contains(&ai) {
-            return;
-        }
-        held.push(ai);
-    }
     let module = crate::fighter_modules::request(ai);
+    let first = REQUESTED.lock().is_ok_and(|mut logged| {
+        let first = !logged.contains(&ai);
+        if first {
+            logged.push(ai);
+        }
+        first
+    });
+    if !first && module {
+        return;
+    }
     skyline::println!(
         "[cpuai] kind {kind} loads {}'s AI: lua2cpp module {}",
         fighter_name(ai),

@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use crate::custom_articles;
@@ -21,9 +22,20 @@ const MANAGER_EVENT: usize = 0x50;
 const COMMAND_LOAD: u32 = 3;
 const COMMAND_BLOCK: usize = 0x100;
 const MODULE_REFCOUNT: usize = 0x134;
+const GAME_ALIGNMENT: u64 = 0x10;
+const KEPT_FOR_MATCHES: u32 = 2;
 
 #[skyline::from_offset(crate::game::rel(0x22b59c0))]
 fn extend_deque(deque: *mut Deque);
+
+#[skyline::from_offset(crate::game::rel(0x22b6f60))]
+fn release_module(manager: *mut u64, key: *const u64);
+
+#[skyline::from_offset(crate::game::rel(0x392dce0))]
+fn game_allocate(alignment: u64, size: u64) -> *mut u8;
+
+#[skyline::from_offset(crate::game::rel(0x392e590))]
+fn game_free(block: *mut u8);
 
 #[skyline::from_offset(crate::game::rel(0x353e330))]
 fn get_search_path_index(index: &mut u32, bytes: *const u8);
@@ -104,7 +116,7 @@ impl Tree {
         None
     }
 
-    unsafe fn insert(&mut self, key: u64, value: *mut Module) {
+    unsafe fn insert(&mut self, node: *mut TreeNode, key: u64, value: *mut Module) {
         let mut parent = (&mut self.root as *mut *mut TreeNode).cast::<TreeNode>();
         let mut link: *mut *mut TreeNode = &mut self.root;
 
@@ -117,7 +129,7 @@ impl Tree {
             };
         }
 
-        let node = Box::leak(Box::new(TreeNode {
+        node.write(TreeNode {
             right: std::ptr::null_mut(),
             left: std::ptr::null_mut(),
             parent,
@@ -125,7 +137,7 @@ impl Tree {
             _padding: [0; 7],
             key,
             value,
-        })) as *mut TreeNode;
+        });
 
         *link = node;
 
@@ -288,9 +300,11 @@ pub fn path_exists(path: &str) -> bool {
     }
 }
 
-fn requested() -> &'static Mutex<HashSet<i32>> {
-    static REQUESTED: std::sync::OnceLock<Mutex<HashSet<i32>>> = std::sync::OnceLock::new();
-    REQUESTED.get_or_init(|| Mutex::new(HashSet::new()))
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+fn held() -> &'static Mutex<HashMap<i32, u32>> {
+    static HELD: std::sync::OnceLock<Mutex<HashMap<i32, u32>>> = std::sync::OnceLock::new();
+    HELD.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn module_key(fighter_kind: i32) -> Option<(u64, String)> {
@@ -318,6 +332,15 @@ pub fn is_loaded(fighter_kind: i32) -> bool {
 }
 
 pub fn request(fighter_kind: i32) -> bool {
+    let generation = GENERATION.load(Ordering::Acquire);
+    let Ok(mut held) = held().lock() else {
+        return false;
+    };
+    if let Some(stamp) = held.get_mut(&fighter_kind) {
+        *stamp = generation;
+        return true;
+    }
+
     let Some((key, name)) = module_key(fighter_kind) else {
         return false;
     };
@@ -328,19 +351,12 @@ pub fn request(fighter_kind: i32) -> bool {
             return false;
         }
 
-        let Ok(mut requested) = requested().lock() else {
-            return false;
-        };
-
-        if !requested.insert(fighter_kind) {
-            return true;
-        }
-
-        let held = {
+        let present = {
             let _lock = ManagerLock::take(manager);
             hold(manager, key)
         };
-        if let Some(refcount) = held {
+        if let Some(refcount) = present {
+            held.insert(fighter_kind, generation);
             module_log!("[fightermodule] lua2cpp_{name} already present; refcount now {refcount}");
             return true;
         }
@@ -350,14 +366,27 @@ pub fn request(fighter_kind: i32) -> bool {
         let lock = ManagerLock::take(manager);
         if let Some(refcount) = hold(manager, key) {
             drop(lock);
+            held.insert(fighter_kind, generation);
             module_log!("[fightermodule] lua2cpp_{name} already present; refcount now {refcount}");
             return true;
         }
 
+        let module = game_allocate(GAME_ALIGNMENT, core::mem::size_of::<Module>() as u64) as *mut Module;
+        let node = game_allocate(GAME_ALIGNMENT, core::mem::size_of::<TreeNode>() as u64) as *mut TreeNode;
+        if module.is_null() || node.is_null() {
+            for block in [module.cast::<u8>(), node.cast::<u8>()] {
+                if !block.is_null() {
+                    game_free(block);
+                }
+            }
+            drop(lock);
+            module_log!("[fightermodule] no memory to queue lua2cpp_{name}.nro (fighter kind {fighter_kind})");
+            return false;
+        }
+
         let mut module_name = [0u8; 0x100];
         module_name[..name.len()].copy_from_slice(name.as_bytes());
-
-        let module = Box::leak(Box::new(Module {
+        module.write(Module {
             module_object: std::ptr::null_mut(),
             state: 0,
             nro: std::ptr::null_mut(),
@@ -369,26 +398,54 @@ pub fn request(fighter_kind: i32) -> bool {
             is_loaded: false,
             _x133: 0,
             refcount: 1,
-        })) as *mut Module;
+        });
         debug_assert_eq!(
             core::mem::offset_of!(Module, refcount),
             MODULE_REFCOUNT,
             "Module layout no longer matches the game's"
         );
 
-        (*module_tree(manager)).insert(key, module);
+        (*module_tree(manager)).insert(node, key, module);
         queue_load(manager, module);
         drop(lock);
+        held.insert(fighter_kind, generation);
 
         module_log!("[fightermodule] queued lua2cpp_{name}.nro (fighter kind {fighter_kind})");
         true
     }
 }
 
-pub fn ensure_loaded(fighter_kind: i32, timeout_ms: u32) -> bool {
-    if is_loaded(fighter_kind) {
-        return true;
+pub fn match_ended() {
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    let manager = unsafe { manager() };
+    if manager.is_null() {
+        return;
     }
+    let stale: Vec<(i32, u64, String)> = {
+        let Ok(mut held) = held().lock() else {
+            return;
+        };
+        let kinds: Vec<i32> = held
+            .iter()
+            .filter(|(_, stamp)| generation.wrapping_sub(**stamp) > KEPT_FOR_MATCHES)
+            .map(|(kind, _)| *kind)
+            .collect();
+        kinds
+            .into_iter()
+            .filter_map(|kind| {
+                let (key, name) = module_key(kind)?;
+                held.remove(&kind);
+                Some((kind, key, name))
+            })
+            .collect()
+    };
+    for (kind, key, name) in stale {
+        unsafe { release_module(manager, &key) };
+        module_log!("[fightermodule] released lua2cpp_{name} (fighter kind {kind}): unused for {KEPT_FOR_MATCHES} matches");
+    }
+}
+
+pub fn ensure_loaded(fighter_kind: i32, timeout_ms: u32) -> bool {
     if !request(fighter_kind) {
         return false;
     }

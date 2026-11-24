@@ -38,6 +38,24 @@ static ENTRY_RECOVERY_REFUSED_LOG: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 
 #[cfg(feature = "css_slot")]
+static RECORD_NAMED_VANILLA: [core::sync::atomic::AtomicBool; 8] =
+    [const { core::sync::atomic::AtomicBool::new(false) }; 8];
+
+#[cfg(feature = "css_slot")]
+fn note_record_decision(entry_id: u8, kind: Option<i32>) {
+    if let Some(flag) = RECORD_NAMED_VANILLA.get(entry_id as usize) {
+        flag.store(kind.is_none(), core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(feature = "css_slot")]
+fn record_named_vanilla(entry_id: u8) -> bool {
+    RECORD_NAMED_VANILLA
+        .get(entry_id as usize)
+        .is_some_and(|flag| flag.load(core::sync::atomic::Ordering::SeqCst))
+}
+
+#[cfg(feature = "css_slot")]
 static RECORD_CLONE_BASE: [core::sync::atomic::AtomicI32; 8] =
     [const { core::sync::atomic::AtomicI32::new(-1) }; 8];
 
@@ -183,7 +201,9 @@ unsafe fn follow_record(entry_id: u8, source: *const u8) {
         return;
     };
     reported.store(record_ui_chara(source), core::sync::atomic::Ordering::SeqCst);
-    cache_custom_entry_selection(entry_id as i32, record_clone_kind(source));
+    let kind = record_clone_kind(source);
+    note_record_decision(entry_id, kind);
+    cache_custom_entry_selection(entry_id as i32, kind);
 }
 
 #[cfg(feature = "css_slot")]
@@ -200,6 +220,7 @@ unsafe fn rewritten_record_kind(
     }
     let kind = record_clone_kind(source);
     reported.store(record_ui, core::sync::atomic::Ordering::SeqCst);
+    note_record_decision(entry_id, kind);
     cache_custom_entry_selection(entry_id as i32, kind);
     dbg_log!(
         "[csscache] entry={entry_id} record ui {record_ui:#x} was written after the selection writer reported {reported_ui:#x}; the record decides kind {kind:?} site={site}"
@@ -219,6 +240,7 @@ unsafe fn record_clone_over_base(entry_id: u8, source: *const u8, input_kind: i3
         return None;
     };
     slot.store(input_kind, core::sync::atomic::Ordering::SeqCst);
+    note_record_decision(entry_id, Some(definition.kind));
     cache_custom_entry_selection(entry_id as i32, Some(definition.kind));
     if RECORD_CLONE_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 8 {
         crate::dbg_log_public(&format!(
@@ -284,6 +306,15 @@ pub(crate) fn validated_entry_custom_kind(
                 );
                 return Some(definition.kind);
             }
+        }
+        if record_named_vanilla(entry_id) {
+            let n = ENTRY_RECOVERY_REFUSED_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if n < 8 {
+                dbg_log!(
+                    "[csscache] entry={entry_id} REFUSED recovery site={site}: the entry record named a vanilla fighter after the last CSS pick, so CSK's entry map is stale"
+                );
+            }
+            return None;
         }
         let recovered = csk_entry_custom_kind(entry_id)?;
         cache_custom_entry_selection(entry_id as i32, Some(recovered));
@@ -822,6 +853,7 @@ pub(crate) unsafe fn update_selected_fighter_hook(
         if (0..8).contains(&entry_id) {
             CSS_REPORTED_ENTRY_UI[entry_id as usize]
                 .store(selection_ui, core::sync::atomic::Ordering::SeqCst);
+            RECORD_NAMED_VANILLA[entry_id as usize].store(false, core::sync::atomic::Ordering::SeqCst);
         }
     }
     let selected_mask = custom_entry_mask();

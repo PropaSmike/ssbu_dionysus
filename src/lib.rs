@@ -3894,6 +3894,13 @@ unsafe fn append_custom_articles(
         return blob;
     }
 
+    for descriptor in appended.iter() {
+        let Some(owner) = custom_articles::source_weapon_owner_kind(descriptor.weapon_id) else {
+            continue;
+        };
+        fighter_modules::request(owner);
+    }
+
     let appended_kinds: Vec<i32> = appended.iter().map(|descriptor| descriptor.weapon_id).collect();
     if let Some(cached) = patched_article_blobs().lock().ok().and_then(|blobs| {
         blobs
@@ -3904,13 +3911,6 @@ unsafe fn append_custom_articles(
             .map(|(_, _, _, patched)| *patched)
     }) {
         return cached as *const StaticFighterData;
-    }
-
-    for descriptor in appended.iter() {
-        let Some(owner) = custom_articles::source_weapon_owner_kind(descriptor.weapon_id) else {
-            continue;
-        };
-        fighter_modules::request(owner);
     }
 
     let mut descriptors: Vec<custom_articles::ArticleDescriptor> = Vec::new();
@@ -3990,6 +3990,11 @@ unsafe fn mask_shared_articles(
     if masked.is_empty() && kept.is_empty() {
         return blob;
     }
+    for weapon_kind in kept.iter() {
+        if let Some(owner) = custom_articles::source_weapon_owner_kind(*weapon_kind) {
+            fighter_modules::request(owner);
+        }
+    }
     let Ok(mut blobs) = masked_article_blobs().lock() else {
         return blob;
     };
@@ -4000,11 +4005,6 @@ unsafe fn mask_shared_articles(
         })
     {
         return *result as *const StaticFighterData;
-    }
-    for weapon_kind in kept.iter() {
-        if let Some(owner) = custom_articles::source_weapon_owner_kind(*weapon_kind) {
-            fighter_modules::request(owner);
-        }
     }
     let result = if masked.is_empty() {
         blob

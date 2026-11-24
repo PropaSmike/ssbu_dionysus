@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::smash;
 use crate::TEMPLATE;
 use smash::{
-    app::{lua_bind::*, sv_animcmd::*, GroundCliffCheckKind, SituationKind},
+    app::{lua_bind::*, sv_animcmd::*, BattleObjectModuleAccessor, GroundCliffCheckKind, SituationKind},
     lib::{lua_const::*, L2CValue},
     lua2cpp::{L2CAgentBase, L2CFighterCommon},
     phx::Hash40,
@@ -12,7 +12,13 @@ use smash::{
 use smash_script::macros;
 use smashline::{Agent, End, Exec, ExecStop, Exit, FixCamera, Init, Main, MapCorrection, Pre, Priority};
 
-static THROWN: AtomicBool = AtomicBool::new(false);
+/// Whether the copy has thrown its fireball yet, one flag per player: two
+/// Kirbys can hold this copy at once, and a single flag would be shared.
+static THROWN: [AtomicBool; 8] = [const { AtomicBool::new(false) }; 8];
+
+unsafe fn thrown(boma: *mut BattleObjectModuleAccessor) -> Option<&'static AtomicBool> {
+    THROWN.get(WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize)
+}
 
 unsafe extern "C" fn no_op(_fighter: &mut L2CFighterCommon) -> L2CValue {
     0.into()
@@ -35,8 +41,10 @@ unsafe extern "C" fn special_n_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
     0.into()
 }
 
-unsafe extern "C" fn special_n_init(_fighter: &mut L2CFighterCommon) -> L2CValue {
-    THROWN.store(false, Ordering::Relaxed);
+unsafe extern "C" fn special_n_init(fighter: &mut L2CFighterCommon) -> L2CValue {
+    if let Some(thrown) = thrown(fighter.module_accessor) {
+        thrown.store(false, Ordering::Relaxed);
+    }
     0.into()
 }
 
@@ -52,7 +60,8 @@ unsafe extern "C" fn special_n_main(fighter: &mut L2CFighterCommon) -> L2CValue 
 
 unsafe extern "C" fn special_n_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
-    if MotionModule::frame(boma) >= 12.0 && !THROWN.swap(true, Ordering::Relaxed) {
+    let first_time = || thrown(boma).is_some_and(|thrown| !thrown.swap(true, Ordering::Relaxed));
+    if MotionModule::frame(boma) >= 12.0 && first_time() {
         TEMPLATE.copy_article("template_fighter_fireball").spawn(boma); // the manifest's kirby_article
     }
     if MotionModule::is_end(boma) {
