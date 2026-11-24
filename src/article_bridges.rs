@@ -268,28 +268,12 @@ fn weapon_record_slot(weapon_kind: i32) -> Option<usize> {
 }
 
 #[cfg(feature = "css_slot")]
-std::thread_local! {
-    static BUILDER_KIND: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
-}
-
-#[cfg(feature = "css_slot")]
-fn note_builder_kind(kind: i32) {
-    let _ = BUILDER_KIND.try_with(|slot| slot.set(kind));
-}
-
-#[cfg(feature = "css_slot")]
-fn current_builder_kind() -> i32 {
-    BUILDER_KIND.try_with(|slot| slot.get()).unwrap_or(-1)
-}
-
-#[cfg(feature = "css_slot")]
 #[skyline::hook(offset = crate::game::rel(0x33b5f44), inline)]
 pub(crate) unsafe fn custom_article_weapon_record_base(ctx: &mut skyline::hooks::InlineCtx) {
     const WEAPON_RECORD_STRIDE: i64 = 0xe8;
 
     let weapon_kind = ctx.registers[28].x() as i32;
     let row = ctx.registers[24].x() as i32;
-    note_builder_kind(weapon_kind);
 
     {
         static SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -781,38 +765,6 @@ pub(crate) unsafe fn custom_article_owner_params(ctx: &mut skyline::hooks::Inlin
         crate::game::offset_of(spec as usize),
         crate::game::offset_of(vtable as usize),
         crate::game::offset_of(setup as usize)
-    );
-}
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(0x33bab50), inline)]
-pub(crate) unsafe fn article_param_fetch_probe(ctx: &mut skyline::hooks::InlineCtx) {
-    let kind = current_builder_kind();
-    if kind < INHERITED_KIND_LOG_FLOOR {
-        return;
-    }
-    static FETCH_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    if FETCH_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed) >= 16 {
-        return;
-    }
-    let object = ctx.registers[0].x();
-    let index = ctx.registers[1].x() as u32;
-    let accessor = if object == 0 {
-        0
-    } else {
-        core::ptr::read_volatile((object + 0x30) as *const u64)
-    };
-    let (vtable, entries) = if accessor == 0 {
-        (0, 0)
-    } else {
-        (
-            core::ptr::read_volatile(accessor as *const u64),
-            core::ptr::read_volatile((accessor + 8) as *const u64),
-        )
-    };
-    dbg_log!(
-        "[articleparam] building kind {kind}: fetch index {index} object={object:#x}          accessor={accessor:#x} vtable={:#x} entries={entries:#x}",
-        crate::game::offset_of(vtable as usize)
     );
 }
 
@@ -2000,45 +1952,6 @@ pub(crate) unsafe fn custom_article_data_lookup_variant(ctx: &mut skyline::hooks
 }
 
 #[cfg(feature = "css_slot")]
-pub(crate) unsafe fn log_article_data_result(
-    ctx: &skyline::hooks::InlineCtx,
-    stack_offset: usize,
-    site: &str,
-) {
-    let Some(definition) = active_construction_kind().and_then(clone_definition) else {
-        return;
-    };
-    if definition.articles.is_empty() {
-        return;
-    }
-    let sp = ctx.sp.x() as *const u8;
-    if sp.is_null() {
-        return;
-    }
-    let object = core::ptr::read_unaligned(sp.add(stack_offset) as *const u64);
-    let owner = core::ptr::read_unaligned(sp.add(stack_offset + 8) as *const u64);
-    let key = ctx.registers[23].x();
-    let n = ARTICLE_DATA_CACHE_RESULT_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if n < 32 {
-        dbg_log!(
-            "[articledata_result] #{n} site={site} key={key:#x} object={object:#x} owner={owner:#x}"
-        );
-    }
-}
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(0x33a03c8), inline)]
-pub(crate) unsafe fn custom_article_data_result_primary(ctx: &mut skyline::hooks::InlineCtx) {
-    log_article_data_result(ctx, 0x30, "primary");
-}
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(0x33a979c), inline)]
-pub(crate) unsafe fn custom_article_data_result_variant(ctx: &mut skyline::hooks::InlineCtx) {
-    log_article_data_result(ctx, 0x20, "variant");
-}
-
-#[cfg(feature = "css_slot")]
 pub(crate) unsafe fn handle_custom_base_module_name(
     ctx: &mut skyline::hooks::InlineCtx,
     destination: usize,
@@ -2167,7 +2080,6 @@ pub(crate) fn install_custom_resource_name_hooks() {
         custom_article_owner_category,
         custom_article_path_weapon_name,
         custom_article_owner_params,
-        article_param_fetch_probe,
         article_lvd_parse_guard,
         article_init_owner_payload,
     );
@@ -2193,8 +2105,6 @@ pub(crate) fn install_custom_resource_name_hooks() {
         custom_article_data_cache_insert,
         custom_article_data_lookup_primary,
         custom_article_data_lookup_variant,
-        custom_article_data_result_primary,
-        custom_article_data_result_variant,
         custom_effect_bank_load,
         custom_effect_bank_release
     );

@@ -49,7 +49,6 @@ pub(crate) const OFF_KIRBY_COPY_RECORD_NAME: usize = 0x17f0d30;
 pub(crate) const OFF_KIRBY_COPY_RECORD_BODY_NAME: usize = 0x17f0f54;
 pub(crate) const OFF_KIRBY_COPY_RECORD_SOUND_NAME: usize = 0x17f1158;
 pub(crate) const OFF_KIRBY_COPY_DIR_REGISTRAR: usize = 0x17effe0;
-pub(crate) const OFF_KIRBY_COPY_DIR_REGISTRAR_PARENT: usize = 0x17efb80;
 pub(crate) const OFF_KIRBY_COPY_DIR_NAME_MERGE: usize = 0x17f0058;
 
 pub(crate) const KIRBY_COPY_NAME_TABLE: usize = 0x509ece0;
@@ -175,7 +174,6 @@ pub(crate) const OFF_MOTION_FRAME_IMPL: usize = 0x205cc70;
 pub(crate) const ARTICLE_MODULE_OFF: usize = 0x98;
 
 
-pub(crate) const OFF_KIRBY_COPY_RESOURCE_KIND: usize = 0xba4424;
 pub(crate) const OFF_KIRBY_COPY_VISUAL_KIND_PROMOTE: usize = 0xba4190;
 pub(crate) const OFF_KIRBY_COPY_FULL_MODEL_GATE: usize = 0xba4198;
 pub(crate) const OFF_KIRBY_COPY_FULL_MODEL_REMOVE_GATE: usize = 0xba4210;

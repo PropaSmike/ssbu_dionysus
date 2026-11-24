@@ -872,90 +872,7 @@ pub(crate) unsafe fn install_article_removal_stubs() -> bool {
 }
 
 #[cfg(feature = "css_slot")]
-pub(crate) static KIRBY_INIT_PROBE_LOG: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
-
-#[cfg(feature = "css_slot")]
 const NULL_PAGE: u64 = 0x1000;
-
-#[cfg(feature = "css_slot")]
-const KIRBY_ARTICLE_KIND_TABLE: usize = 0x4fcd098;
-
-#[cfg(feature = "css_slot")]
-const KIRBY_ARTICLE_KIND_FIELD: u64 = 0x17398;
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(0xba3e24), inline)]
-pub(crate) unsafe fn kirby_article_init_probe(ctx: &mut skyline::hooks::InlineCtx) {
-    let n = KIRBY_INIT_PROBE_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if n >= 16 {
-        return;
-    }
-    let read = |address: u64| -> u64 {
-        if address < NULL_PAGE {
-            0
-        } else {
-            core::ptr::read_volatile(address as *const u64)
-        }
-    };
-    let read32 = |address: u64| -> u32 {
-        if address < NULL_PAGE {
-            0
-        } else {
-            core::ptr::read_volatile(address as *const u32)
-        }
-    };
-
-    let x0 = ctx.registers[0].x();
-    let x1 = ctx.registers[1].x();
-    let descriptor = ctx.registers[8].x();
-    let descriptors = ctx.registers[9].x();
-    let count = ctx.registers[10].w();
-    let index = read32(x1 + 0x10) as i32;
-
-    let kind = if x0 == 0 {
-        -1
-    } else {
-        read32(x0 + KIRBY_ARTICLE_KIND_FIELD) as i32
-    };
-    let slot = if (0..0x100).contains(&kind) {
-        (crate::game::addr(KIRBY_ARTICLE_KIND_TABLE)) as u64 + (kind as u64) * 8
-    } else {
-        0
-    };
-    let entry = read(slot);
-
-    let copy_kind =
-        crate::kirby_copy::KIRBY_CLONE_COPY_KIND.load(core::sync::atomic::Ordering::Acquire);
-    let (published, published_count) =
-        custom_articles::kirby_copy_header(copy_kind).unwrap_or((0, 0));
-    let ours_descriptors = read(published as u64);
-    let ours_descriptor = if ours_descriptors == 0 || index < 0 || index as usize >= published_count
-    {
-        0
-    } else {
-        ours_descriptors + (index as u64) * 0x20
-    };
-
-    dbg_log!(
-        "[kirbyinit] #{n} x0={x0:#x} kind={kind} | x1={x1:#x} index={index} \
-         walked_descriptors={descriptors:#x} walked_count={count} descriptor={descriptor:#x} \
-         weapon_id={} max_count={} on_init={:#x} on_fini={:#x} \
-         | published={published:#x} published_count={published_count} \
-         published_descriptors={ours_descriptors:#x} ours={} \
-         ours_descriptor={ours_descriptor:#x} ours_weapon_id={} ours_on_init={:#x} \
-         ours_on_fini={:#x} \
-         | UNRELIABLE(assumes contiguous module) slot={slot:#x} entry={entry:#x}",
-        read32(descriptor) as i32,
-        read32(descriptor + 4) as i32,
-        read(descriptor + 8),
-        read(descriptor + 0x10),
-        published != 0 && descriptors == ours_descriptors,
-        read32(ours_descriptor) as i32,
-        read(ours_descriptor + 8),
-        read(ours_descriptor + 0x10),
-    );
-}
 
 #[cfg(feature = "css_slot")]
 pub(crate) static KIRBY_INIT_GUARD_LOG: core::sync::atomic::AtomicU32 =
@@ -1018,45 +935,5 @@ pub(crate) unsafe fn kirby_article_init_guard(ctx: &mut skyline::hooks::InlineCt
              supply one (index={index} copy_kind={copy_kind} published={published:#x} \
              count={published_count}); returning no article"
         );
-    }
-}
-
-#[cfg(feature = "css_slot")]
-pub(crate) const OFF_OBSERVER_PURGE_REFCOUNT: usize = 0x37ae244;
-
-#[cfg(feature = "css_slot")]
-static OBSERVER_PURGE_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
-#[cfg(feature = "css_slot")]
-static OBSERVER_UNDERFLOW_LOG: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(OFF_OBSERVER_PURGE_REFCOUNT), inline)]
-pub(crate) unsafe fn observer_purge_refcount_probe(ctx: &mut skyline::hooks::InlineCtx) {
-    let listener = ctx.registers[8].x();
-    if listener < ARTICLE_LOWEST_PLAUSIBLE as u64 {
-        return;
-    }
-    let refcount = core::ptr::read_volatile((listener as usize + 8) as *const u16) as i16;
-    if refcount > 1 {
-        return;
-    }
-    let node = ctx.registers[20].x();
-    let vtable = core::ptr::read_volatile(listener as *const u64);
-    if refcount <= 0 {
-        let n = OBSERVER_UNDERFLOW_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if n < 24 {
-            crate::dbg_log_public(&format!(
-                "[purge] UNDERFLOW #{n} node={node:#x} listener={listener:#x} refcount={refcount} vtable={vtable:#x}; this listener is being released again after it already reached zero, so the destructor and the node free run twice"
-            ));
-        }
-        return;
-    }
-    let n = OBSERVER_PURGE_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if n < 64 {
-        crate::dbg_log_public(&format!(
-            "[purge] #{n} node={node:#x} listener={listener:#x} refcount={refcount} vtable={vtable:#x}"
-        ));
     }
 }

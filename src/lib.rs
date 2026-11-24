@@ -3795,47 +3795,6 @@ unsafe fn kirby_copy_record_creator_probe(sub: u64, args: *const i32, x2: u64) -
     result
 }
 
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(OFF_KIRBY_COPY_MEMBER_BUILDER))]
-unsafe fn kirby_copy_member_builder_probe(
-    sub: u64,
-    kind: u32,
-    color: u32,
-    variant: i32,
-    member_base: u64,
-    name: *const u8,
-    resource_type: u32,
-    flags: u32,
-) {
-    let n = KIRBY_MEMBER_BUILDER_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if n < 32 {
-        let text = if name.is_null() {
-            String::from("<null>")
-        } else {
-            core::ffi::CStr::from_ptr(name as *const core::ffi::c_char)
-                .to_string_lossy()
-                .into_owned()
-        };
-        dbg_log!(
-            "[kirbymember] #{n} ENTER kind={kind} color={color} variant={variant} name='{text}' type={resource_type} flags={flags:#x} member_base={member_base:#x} clone_slot={:?}",
-            active_clone_slot_kind()
-        );
-    }
-    call_original!(
-        sub,
-        kind,
-        color,
-        variant,
-        member_base,
-        name,
-        resource_type,
-        flags
-    );
-    if n < 32 {
-        dbg_log!("[kirbymember] #{n} EXIT kind={kind} color={color}");
-    }
-}
-
 fn article_owner_loaded(weapon_kind: i32) -> bool {
     let Some(owner) = custom_articles::resource_owner_of(weapon_kind) else {
         return true;
@@ -4405,9 +4364,6 @@ static ARTICLE_DATA_CACHE_KEY_LOG: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 #[cfg(feature = "css_slot")]
 static ARTICLE_DATA_CACHE_LOOKUP_LOG: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
-#[cfg(feature = "css_slot")]
-static ARTICLE_DATA_CACHE_RESULT_LOG: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 #[cfg(feature = "css_slot")]
 static CUSTOM_EFFECT_BANK_LOG: core::sync::atomic::AtomicU32 =
@@ -5311,8 +5267,7 @@ pub fn main() {
 
     #[cfg(feature = "css_slot")]
     {
-        skyline::install_hooks!(article_probes::observer_purge_refcount_probe);
-        skyline::install_hooks!(kirby_article_init_probe, kirby_article_init_guard,);
+        skyline::install_hooks!(kirby_article_init_guard);
     }
 
     #[cfg(all(feature = "css_slot", feature = "diag_kirby_copy"))]
@@ -5411,15 +5366,7 @@ pub fn main() {
         );
         skyline::install_hook!(load_dispatch_kind_hook);
         skyline::install_hook!(path_builder_remap_hook);
-        #[cfg(feature = "css_slot")]
-        skyline::install_hook!(custom_native_register_probe);
         skyline::install_hook!(load_final_register_call_hook);
-        #[cfg(feature = "css_slot")]
-        skyline::install_hooks!(
-            custom_group_ready_probe,
-            custom_entry_ready_probe,
-            custom_base_ready_probe,
-        );
         #[cfg(not(feature = "diag_article_initspoof"))]
         skyline::install_hooks!(fighter_init_kind_bridge, load_pipeline::fighter_init_member_index);
         #[cfg(feature = "css_slot")]

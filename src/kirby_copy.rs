@@ -906,29 +906,6 @@ pub(crate) unsafe fn kirby_copy_callback_kind_3(ctx: &mut skyline::hooks::Inline
 }
 
 #[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(OFF_KIRBY_COPY_RESOURCE_KIND), inline)]
-pub(crate) unsafe fn kirby_copy_resource_kind(ctx: &mut skyline::hooks::InlineCtx) {
-    let kind = ctx.registers[20].x() as i32;
-    let active = active_kirby_copy_kind();
-    let resource = ctx.registers[0].x();
-    if active == Some(kind)
-        && clone_definition(kind).is_some_and(|definition| definition.kirby_copy_full_model)
-        && resource != 0
-    {
-        let pending_resource = *((resource as usize + 0x160) as *const u64);
-        let pending_owner = *((resource as usize + 0x168) as *const u64);
-        let source_resource = *((resource as usize + 0x10) as *const u64);
-        let source_owner = *((resource as usize + 0x18) as *const u64);
-        let n = KIRBY_COPY_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if n < 24 {
-            dbg_log!(
-                "[kirbycopy] #{n} full-model transfer prepared kind={kind} target={active:?} resource={resource:#x} pending={pending_resource:#x}/{pending_owner:#x} source={source_resource:#x}/{source_owner:#x}"
-            );
-        }
-    }
-}
-
-#[cfg(feature = "css_slot")]
 pub(crate) static KIRBY_RECORD_SUB: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
@@ -2477,10 +2454,6 @@ pub(crate) static KIRBY_RECORD_CREATOR_LOG: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 
 #[cfg(feature = "css_slot")]
-pub(crate) static KIRBY_MEMBER_BUILDER_LOG: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
-
-#[cfg(feature = "css_slot")]
 pub(crate) static KIRBY_NATIVE_RECORD_LOG: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 
@@ -2537,25 +2510,6 @@ pub(crate) unsafe fn kirby_copy_dir_registrar(
     let ret = call_original!(ctx, color, kind, x3, x4);
     if n < KIRBY_REG_LOG_LIMIT {
         dbg_log!("[kirbyreg] #{n} RET kind={kind} color={color}");
-    }
-    ret
-}
-
-#[cfg(feature = "css_slot")]
-#[skyline::hook(offset = crate::game::rel(OFF_KIRBY_COPY_DIR_REGISTRAR_PARENT))]
-pub(crate) unsafe fn kirby_copy_dir_registrar_parent(
-    ctx: u64,
-    record: u64,
-    fighter_kind: i32,
-    color: u32,
-) -> u64 {
-    let n = KIRBY_REG_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if n < KIRBY_REG_LOG_LIMIT {
-        dbg_log!("[kirbyreg] #{n} PARENT fighter_kind={fighter_kind} color={color}");
-    }
-    let ret = call_original!(ctx, record, fighter_kind, color);
-    if n < KIRBY_REG_LOG_LIMIT {
-        dbg_log!("[kirbyreg] #{n} PARENT RET fighter_kind={fighter_kind} color={color}");
     }
     ret
 }
@@ -2773,9 +2727,7 @@ pub(crate) fn install_custom_kirby_copy_hooks() {
     skyline::install_hook!(kirby_copy_model_name_table);
     skyline::install_hooks!(
         kirby_copy_dir_registrar,
-        kirby_copy_dir_registrar_parent,
         kirby_copy_record_creator_probe,
-        kirby_copy_member_builder_probe,
         kirby_copy_record_name,
         kirby_copy_record_body_name,
         kirby_copy_record_sound_name
@@ -2814,7 +2766,6 @@ pub(crate) fn install_custom_kirby_copy_hooks() {
         kirby_copy_callback_kind_1,
         kirby_copy_callback_kind_2,
         kirby_copy_callback_kind_3,
-        kirby_copy_resource_kind,
         kirby_copy_model_name,
         kirby_copy_model_base_kind,
         kirby_copy_kind_list_table,
