@@ -76,6 +76,11 @@ Dionysus can add buttons for stages past the 121 the game has:
 Nothing changes until there are more stages than buttons. With `vanilla`, a
 screen that is not a plain grid is left alone and the log says so.
 
+`nro_overflow` is not written but defaults to `"when_full"`. Atmosphere loads
+at most 64 NROs (plugins and the game's fighter code) per game. Past that,
+Dionysus loads them itself. `"off"` keeps the limit. `"always"` makes Dionysus
+load every NRO after it starts, to test it on an emulator, which has no limit.
+
 ## A fighter
 
 The plugin registers the fighter, then keeps its CSK, ParamConfig and

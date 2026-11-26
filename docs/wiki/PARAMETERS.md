@@ -194,6 +194,9 @@ MY_FIGHTER.param("param_thrown.held_offset").mul(1.2);
 MY_FIGHTER.cpu_param("width").set(12.0);
 ```
 
+A name with no label is written as its hash, such as
+`param("param_special_n.0x0b3c1e7a8f")`. This works in `[params]` too.
+
 ParamConfig's own calls also work with the clone's kind (`vec![-1]` is every
 costume), for what has no param call, such as
 `param_config::disable_kirby_copy(kind, vec![-1])`.

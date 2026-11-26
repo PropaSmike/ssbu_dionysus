@@ -30,6 +30,7 @@ pub mod motion_input;
 pub mod switch_group;
 pub mod motion_list;
 pub mod move_list;
+pub mod nro_slots;
 pub mod owner_param_words;
 pub mod param_swap;
 pub mod partner_params;

@@ -187,6 +187,7 @@ mod stage_select_ui;
 mod stage_select_slice;
 #[cfg(feature = "stage_relocate")]
 mod stage_transaction;
+mod nro_slots;
 mod text_patch;
 mod thread_context;
 mod tls_keys;
@@ -4992,7 +4993,7 @@ pub fn main() {
     report_smashline_name_support();
     common_vtables::note_smashline();
     unsafe { smashline_vtables::install() };
-    settings::get();
+    nro_slots::install(settings::get().nro_overflow);
 
     #[cfg(feature = "stage_relocate")]
     stage_transaction::apply_select_cap("early");

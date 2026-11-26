@@ -566,6 +566,7 @@ WAWA.param("common.shield_max").set(20.0);                     // any of the six
 WAWA.param("common.shield_reset").set(7.5);                    // set with shield_max, the game does not clamp it
 WAWA.param("param_thrown.offset_f_y").set(8.0);                // where a fighter this clone throws sits: forward throw, Y
 WAWA.param("param_thrown.held_offset").mul(1.2);               // where the clone sits when thrown: whole vector, mul only
+WAWA.param("param_special_n.0x0b3c1e7a8f").set(2.0);           // a name with no label: write its hash
 ```
 
 ```toml

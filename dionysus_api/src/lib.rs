@@ -2507,10 +2507,10 @@ pub fn param_override_full(
     let sub = if subparam.is_empty() {
         0
     } else {
-        hash40(subparam)
+        dionysus_core::prcxml::key(subparam)
     };
     let call: ParamOverrideFn = unsafe { std::mem::transmute(address) };
-    unsafe { call(kind, slot, hash40(param), sub, op as u32, value) == 0 }
+    unsafe { call(kind, slot, dionysus_core::prcxml::key(param), sub, op as u32, value) == 0 }
 }
 
 pub fn param_int_override(kind: i32, param: &str, value: i32) -> bool {
@@ -2537,10 +2537,10 @@ pub fn param_int_override_full(
     let sub = if subparam.is_empty() {
         0
     } else {
-        hash40(subparam)
+        dionysus_core::prcxml::key(subparam)
     };
     let call: ParamIntOverrideFn = unsafe { std::mem::transmute(address) };
-    unsafe { call(kind, slot, hash40(param), sub, value) == 0 }
+    unsafe { call(kind, slot, dionysus_core::prcxml::key(param), sub, value) == 0 }
 }
 
 fn param_int_override_raw(

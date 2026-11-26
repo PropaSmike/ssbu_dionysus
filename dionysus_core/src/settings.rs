@@ -18,11 +18,29 @@ impl StageSelectUi {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NroOverflow {
+    WhenFull,
+    Always,
+    Off,
+}
+
+impl NroOverflow {
+    pub fn name(self) -> &'static str {
+        match self {
+            NroOverflow::WhenFull => "when_full",
+            NroOverflow::Always => "always",
+            NroOverflow::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub gliding: bool,
     pub stage_select_ui: StageSelectUi,
     pub article_kind_facade: bool,
     pub stage_donor_tests: bool,
+    pub nro_overflow: NroOverflow,
 }
 
 impl Default for Settings {
@@ -32,6 +50,7 @@ impl Default for Settings {
             stage_select_ui: StageSelectUi::Vanilla,
             article_kind_facade: true,
             stage_donor_tests: true,
+            nro_overflow: NroOverflow::WhenFull,
         }
     }
 }
@@ -50,6 +69,13 @@ fn flag(value: &str) -> Option<bool> {
 fn stage_select_ui(value: &str) -> Option<StageSelectUi> {
     let value = value.trim_matches('"').trim();
     [StageSelectUi::Vanilla, StageSelectUi::PageTurning, StageSelectUi::None]
+        .into_iter()
+        .find(|choice| value.eq_ignore_ascii_case(choice.name()))
+}
+
+fn nro_overflow(value: &str) -> Option<NroOverflow> {
+    let value = value.trim_matches('"').trim();
+    [NroOverflow::WhenFull, NroOverflow::Always, NroOverflow::Off]
         .into_iter()
         .find(|choice| value.eq_ignore_ascii_case(choice.name()))
 }
@@ -90,6 +116,13 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 Some(on) => settings.stage_donor_tests = on,
                 None => problems.push(format!(
                     "line {}: stage_donor_tests = {value} is not true or false; ignored",
+                    index + 1
+                )),
+            },
+            "nro_overflow" => match nro_overflow(value) {
+                Some(choice) => settings.nro_overflow = choice,
+                None => problems.push(format!(
+                    "line {}: nro_overflow = {value} is not when_full, always or off; ignored",
                     index + 1
                 )),
             },
@@ -168,6 +201,16 @@ mod tests {
             assert_eq!(settings.stage_select_ui, want, "{text}");
             assert!(problems.is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn nros_past_the_limit_are_mapped_unless_turned_off() {
+        assert_eq!(Settings::default().nro_overflow, NroOverflow::WhenFull);
+        assert_eq!(parse("nro_overflow = \"always\"").0.nro_overflow, NroOverflow::Always);
+        assert_eq!(parse("nro_overflow = OFF # test").0.nro_overflow, NroOverflow::Off);
+        let (settings, problems) = parse("nro_overflow = \"sometimes\"\n");
+        assert_eq!(settings.nro_overflow, NroOverflow::WhenFull);
+        assert!(problems[0].contains("when_full, always or off"));
     }
 
     #[test]
