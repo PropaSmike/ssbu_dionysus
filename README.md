@@ -89,6 +89,11 @@ holds. With four players that starts below 1600 MiB free. Textures that
 replace game files keep their size. `"off"` keeps full size. `"always"` caps
 them at 1024 in every match.
 
+Dionysus writes how much memory the game uses at boot and in each match to
+`sd:/ultimate/dionysus/memory_log.txt`. The previous boot's log is kept as
+`memory_log_previous.txt`; after a crash, send that file with the crash
+report.
+
 ## A fighter
 
 The plugin registers the fighter, then keeps its CSK, ParamConfig and
