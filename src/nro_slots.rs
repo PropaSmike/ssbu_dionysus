@@ -75,7 +75,7 @@ unsafe fn query_memory(address: u64) -> Option<MemoryInfo> {
     (result as u32 == 0).then_some(info)
 }
 
-unsafe fn get_info(id: u32, handle: u32, sub_id: u64) -> (u32, u64) {
+pub(crate) unsafe fn get_info(id: u32, handle: u32, sub_id: u64) -> (u32, u64) {
     let result: u64;
     let value: u64;
     core::arch::asm!(

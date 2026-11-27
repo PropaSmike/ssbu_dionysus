@@ -1196,6 +1196,7 @@ unsafe fn entries_teardown(manager: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         unswap(index, "as the match ends");
     }
     crate::fight_commands::forget_all();
+    crate::memory_watch::match_ending();
     let result = call_original!(manager, a1, a2, a3);
     crate::fighter_modules::match_ended();
     result

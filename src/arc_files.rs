@@ -18,7 +18,7 @@ unsafe fn service() -> Option<usize> {
     (service != 0).then_some(service)
 }
 
-unsafe fn loaded_arc() -> Option<usize> {
+pub(crate) unsafe fn loaded_arc() -> Option<usize> {
     let holder = core::ptr::read_volatile((service()? + ARC_SERVICE_ARC) as *const usize);
     if holder == 0 {
         return None;
@@ -47,6 +47,21 @@ pub(crate) unsafe fn file_path_index(hash: u64) -> Option<u32> {
         }
     }
     None
+}
+
+pub(crate) unsafe fn has_record(index: u32) -> bool {
+    let Some(service) = service() else {
+        return true;
+    };
+    if core::ptr::read_volatile((service + 0x18) as *const u32) <= index {
+        return true;
+    }
+    let table = core::ptr::read_volatile((service + 0x08) as *const usize);
+    if table == 0 {
+        return true;
+    }
+    core::ptr::read_volatile((table + index as usize * 8 + 4) as *const u8) != 0
+        && core::ptr::read_volatile((table + index as usize * 8) as *const u32) != RESOURCE_NONE
 }
 
 pub(crate) unsafe fn loaded_data(index: u32) -> Option<usize> {

@@ -126,6 +126,15 @@ unsafe fn write<T>(address: usize, value: T) {
     core::ptr::write_volatile(address as *mut T, value);
 }
 
+pub(crate) fn player_count() -> usize {
+    (0..menu::BATTLE_PLAYERS)
+        .filter(|slot| unsafe {
+            let info = crate::game::addr(OFF_FIGHTER_INFO) + slot * FIGHTER_INFO_STRIDE;
+            core::ptr::read_volatile((info + INFO_TYPE) as *const u32) < 3
+        })
+        .count()
+}
+
 pub(crate) fn set_player(slot: u32, kind: u32, chara: u64, pad: i32) -> Result<(), Refusal> {
     let slot = slot as usize;
     if slot >= menu::BATTLE_PLAYERS {
@@ -456,6 +465,8 @@ unsafe fn battle_ctor(this: usize, a: u64, b: u64, c: u64) -> u64 {
     let result = call_original!(this, a, b, c);
     BATTLE.store(this, Ordering::Release);
     BATTLE_SERIAL.fetch_add(1, Ordering::AcqRel);
+    crate::memory_watch::match_loading();
+    crate::texture_budget::match_loading();
     result
 }
 
@@ -464,7 +475,10 @@ unsafe fn battle_dtor(this: usize) -> u64 {
     let _ = BATTLE.compare_exchange(this, 0, Ordering::AcqRel, Ordering::Acquire);
     BOSS.store(NO_BOSS, Ordering::Release);
     drop_boss_clone();
-    call_original!(this)
+    let result = call_original!(this);
+    crate::memory_watch::match_unloaded();
+    crate::texture_budget::match_unloaded();
+    result
 }
 
 unsafe fn flow_of(holder: usize) -> usize {

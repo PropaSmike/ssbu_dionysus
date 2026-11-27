@@ -202,7 +202,7 @@ unsafe fn writable(address: usize) -> bool {
     query_memory(&mut info, address as u64) == 0 && info.permission & READ_WRITE == READ_WRITE
 }
 
-unsafe fn write_slot(slot: usize, value: usize) -> bool {
+pub(crate) unsafe fn write_slot(slot: usize, value: usize) -> bool {
     if writable(slot) {
         (*(slot as *const AtomicUsize)).store(value, Ordering::Release);
         return true;

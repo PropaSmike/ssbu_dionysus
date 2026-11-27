@@ -128,6 +128,7 @@ mod battle_music;
 #[cfg(feature = "css_slot")]
 mod battle_pause;
 #[cfg(feature = "css_slot")]
+mod memory_watch;
 mod menu_battle;
 #[cfg(feature = "css_slot")]
 mod menu_calls;
@@ -189,6 +190,7 @@ mod stage_select_slice;
 mod stage_transaction;
 mod nro_slots;
 mod text_patch;
+mod texture_budget;
 mod thread_context;
 mod tls_keys;
 mod clone_vtables;
@@ -4994,6 +4996,8 @@ pub fn main() {
     common_vtables::note_smashline();
     unsafe { smashline_vtables::install() };
     nro_slots::install(settings::get().nro_overflow);
+    memory_watch::install();
+    texture_budget::install(settings::get().texture_budget);
 
     #[cfg(feature = "stage_relocate")]
     stage_transaction::apply_select_cap("early");

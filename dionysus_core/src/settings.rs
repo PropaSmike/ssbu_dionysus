@@ -35,12 +35,30 @@ impl NroOverflow {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureBudget {
+    WhenNeeded,
+    Always,
+    Off,
+}
+
+impl TextureBudget {
+    pub fn name(self) -> &'static str {
+        match self {
+            TextureBudget::WhenNeeded => "when_needed",
+            TextureBudget::Always => "always",
+            TextureBudget::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub gliding: bool,
     pub stage_select_ui: StageSelectUi,
     pub article_kind_facade: bool,
     pub stage_donor_tests: bool,
     pub nro_overflow: NroOverflow,
+    pub texture_budget: TextureBudget,
 }
 
 impl Default for Settings {
@@ -51,6 +69,7 @@ impl Default for Settings {
             article_kind_facade: true,
             stage_donor_tests: true,
             nro_overflow: NroOverflow::WhenFull,
+            texture_budget: TextureBudget::WhenNeeded,
         }
     }
 }
@@ -76,6 +95,13 @@ fn stage_select_ui(value: &str) -> Option<StageSelectUi> {
 fn nro_overflow(value: &str) -> Option<NroOverflow> {
     let value = value.trim_matches('"').trim();
     [NroOverflow::WhenFull, NroOverflow::Always, NroOverflow::Off]
+        .into_iter()
+        .find(|choice| value.eq_ignore_ascii_case(choice.name()))
+}
+
+fn texture_budget(value: &str) -> Option<TextureBudget> {
+    let value = value.trim_matches('"').trim();
+    [TextureBudget::WhenNeeded, TextureBudget::Always, TextureBudget::Off]
         .into_iter()
         .find(|choice| value.eq_ignore_ascii_case(choice.name()))
 }
@@ -123,6 +149,13 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 Some(choice) => settings.nro_overflow = choice,
                 None => problems.push(format!(
                     "line {}: nro_overflow = {value} is not when_full, always or off; ignored",
+                    index + 1
+                )),
+            },
+            "texture_budget" => match texture_budget(value) {
+                Some(choice) => settings.texture_budget = choice,
+                None => problems.push(format!(
+                    "line {}: texture_budget = {value} is not when_needed, always or off; ignored",
                     index + 1
                 )),
             },
@@ -211,6 +244,16 @@ mod tests {
         let (settings, problems) = parse("nro_overflow = \"sometimes\"\n");
         assert_eq!(settings.nro_overflow, NroOverflow::WhenFull);
         assert!(problems[0].contains("when_full, always or off"));
+    }
+
+    #[test]
+    fn textures_are_trimmed_when_needed_unless_set_otherwise() {
+        assert_eq!(Settings::default().texture_budget, TextureBudget::WhenNeeded);
+        assert_eq!(parse("texture_budget = \"always\"").0.texture_budget, TextureBudget::Always);
+        assert_eq!(parse("texture_budget = Off").0.texture_budget, TextureBudget::Off);
+        let (settings, problems) = parse("texture_budget = 512\n");
+        assert_eq!(settings.texture_budget, TextureBudget::WhenNeeded);
+        assert!(problems[0].contains("when_needed, always or off"));
     }
 
     #[test]

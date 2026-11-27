@@ -34,12 +34,13 @@ fn load() -> Settings {
         }
     };
     skyline::println!(
-        "[settings] gliding {}, stage select {}, article kind facade {}, stage donor tests {}, NRO overflow {}",
+        "[settings] gliding {}, stage select {}, article kind facade {}, stage donor tests {}, NRO overflow {}, textures {}",
         if loaded.gliding { "on" } else { "off" },
         loaded.stage_select_ui.name(),
         if loaded.article_kind_facade { "on" } else { "off" },
         if loaded.stage_donor_tests { "on" } else { "off" },
-        loaded.nro_overflow.name()
+        loaded.nro_overflow.name(),
+        loaded.texture_budget.name()
     );
     loaded
 }

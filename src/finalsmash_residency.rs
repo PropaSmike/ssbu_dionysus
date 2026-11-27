@@ -606,6 +606,7 @@ unsafe fn load_directory_hook(service: u64, directory: u32) -> usize {
         }
     }
 
+    crate::texture_budget::before_directory(directory);
     call_original!(service, directory)
 }
 

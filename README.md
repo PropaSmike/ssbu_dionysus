@@ -81,6 +81,14 @@ at most 64 NROs (plugins and the game's fighter code) per game. Past that,
 Dionysus loads them itself. `"off"` keeps the limit. `"always"` makes Dionysus
 load every NRO after it starts, to test it on an emulator, which has no limit.
 
+`texture_budget` is not written but defaults to `"when_needed"`. As each match
+loads, Dionysus checks how much memory is free for its number of players and
+loads the textures packs add for fighters and stages at 1024, 512 or 256
+pixels when memory is short, from the smaller copies each texture already
+holds. With four players that starts below 1600 MiB free. Textures that
+replace game files keep their size. `"off"` keeps full size. `"always"` caps
+them at 1024 in every match.
+
 ## A fighter
 
 The plugin registers the fighter, then keeps its CSK, ParamConfig and
