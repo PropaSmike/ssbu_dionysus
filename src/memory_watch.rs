@@ -1,4 +1,5 @@
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dionysus_core::memory_watch::{import_slot, mib, RETRY_TRIES, RETRY_WAIT_MS};
@@ -10,8 +11,37 @@ const CURRENT_PROCESS: u32 = 0xffff_8001;
 const TOTAL_MEMORY: u32 = 6;
 const USED_MEMORY: u32 = 7;
 
+const LOG_PATH: &str = "sd:/ultimate/dionysus/memory_log.txt";
+const PREVIOUS_LOG_PATH: &str = "sd:/ultimate/dionysus/memory_log_previous.txt";
+const LOG_LIMIT: usize = 256 << 10;
+
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicU64 = AtomicU64::new(0);
+static LOG: Mutex<String> = Mutex::new(String::new());
+static BOOT: OnceLock<Instant> = OnceLock::new();
+
+pub(crate) fn note(line: String) {
+    skyline::println!("{line}");
+    let seconds = BOOT.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let Ok(mut log) = LOG.lock() else {
+        return;
+    };
+    if log.len() + line.len() > LOG_LIMIT {
+        let half = log.len() / 2;
+        let cut = log[half..].find('\n').map_or(log.len(), |at| half + at + 1);
+        log.drain(..cut);
+    }
+    log.push_str(&format!("{seconds:>8.1} s  {line}\n"));
+    let _ = std::fs::write(LOG_PATH, log.as_bytes());
+}
+
+fn rotate_log() {
+    BOOT.get_or_init(Instant::now);
+    if std::fs::metadata(LOG_PATH).is_ok() {
+        let _ = std::fs::remove_file(PREVIOUS_LOG_PATH);
+        let _ = std::fs::rename(LOG_PATH, PREVIOUS_LOG_PATH);
+    }
+}
 
 pub(crate) fn snapshot() -> (u64, u64) {
     let (used_result, used) = unsafe { crate::nro_slots::get_info(USED_MEMORY, CURRENT_PROCESS, 0) };
@@ -32,31 +62,31 @@ fn serial() -> u32 {
 pub(crate) fn match_loading() {
     let (used, total) = snapshot();
     PEAK.store(used, Ordering::Release);
-    skyline::println!(
+    note(format!(
         "[memory] match {} loading: {} of {} MiB in use, {} MiB free",
         serial(),
         mib(used),
         mib(total),
         mib(total.saturating_sub(used))
-    );
+    ));
 }
 
 pub(crate) fn match_ending() {
     let (used, total) = snapshot();
     let peak = PEAK.load(Ordering::Acquire).max(used);
-    skyline::println!(
+    note(format!(
         "[memory] match {} ending: {} MiB in use, peak {} of {} MiB ({} MiB to spare at the peak)",
         serial(),
         mib(used),
         mib(peak),
         mib(total),
         mib(total.saturating_sub(peak))
-    );
+    ));
 }
 
 pub(crate) fn match_unloaded() {
     let (used, total) = snapshot();
-    skyline::println!("[memory] match {} unloaded: {} of {} MiB in use", serial(), mib(used), mib(total));
+    note(format!("[memory] match {} unloaded: {} of {} MiB in use", serial(), mib(used), mib(total)));
 }
 
 unsafe extern "C" fn allocate_pages(address: u64, size: u64) -> u32 {
@@ -67,29 +97,29 @@ unsafe extern "C" fn allocate_pages(address: u64, size: u64) -> u32 {
         return 0;
     }
     let (used, total) = snapshot();
-    skyline::println!(
+    note(format!(
         "[memory] the game could not get {} MiB more ({} of {} MiB in use, error {result:#x}); waiting for memory to free up",
         mib(size),
         mib(used),
         mib(total)
-    );
+    ));
     let start = Instant::now();
     for _ in 0..RETRY_TRIES {
         std::thread::sleep(Duration::from_millis(RETRY_WAIT_MS));
         if original(address, size) == 0 {
             note_peak();
-            skyline::println!("[memory] got the {} MiB after {} ms", mib(size), start.elapsed().as_millis());
+            note(format!("[memory] got the {} MiB after {} ms", mib(size), start.elapsed().as_millis()));
             return 0;
         }
     }
     let (used, total) = snapshot();
-    skyline::println!(
+    note(format!(
         "[memory] out of memory: {} MiB refused with {} of {} MiB in use (peak {} MiB this match); the game closes now",
         mib(size),
         mib(used),
         mib(total),
         mib(PEAK.load(Ordering::Acquire).max(used))
-    );
+    ));
     result
 }
 
@@ -98,19 +128,134 @@ unsafe fn read_bytes(address: u64, length: usize) -> Option<Vec<u8>> {
 }
 
 #[cfg(feature = "diag_memory_timeline")]
+mod loaded_files {
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    const RESOURCE_NONE: u32 = 0x00FF_FFFF;
+    const LOADED_PATH_COUNT: usize = 0x18;
+    const LOADED_DATA_COUNT: usize = 0x1c;
+    const LOADED_PATHS: usize = 0x08;
+    const LOADED_DATAS: usize = 0x10;
+    const DATA_RECORD_STRIDE: usize = 0x18;
+    const DATA_RECORD_STATE: usize = 0xd;
+    const STATE_LOADED: u8 = 3;
+    const ARC_FS_HEADER: usize = 0x40;
+    const ARC_FILE_PATHS: usize = 0x60;
+    const FS_HEADER_PATH_COUNT: usize = 0x04;
+    const FILE_PATH_STRIDE: usize = 0x20;
+    const INTERVAL_MS: u64 = 3000;
+
+    type SizeFn = unsafe extern "C" fn(u64, *mut usize) -> bool;
+
+    unsafe fn read<T: Copy>(address: usize) -> T {
+        core::ptr::read_volatile(address as *const T)
+    }
+
+    unsafe fn snapshot() -> Option<HashMap<u32, u64>> {
+        let service = crate::arc_files::service()?;
+        let arc = crate::arc_files::loaded_arc()?;
+        let header = read::<usize>(arc + ARC_FS_HEADER);
+        let paths = read::<usize>(arc + ARC_FILE_PATHS);
+        let table = read::<usize>(service + LOADED_PATHS);
+        let records = read::<usize>(service + LOADED_DATAS);
+        if header == 0 || paths == 0 || table == 0 || records == 0 {
+            return None;
+        }
+        let path_count = (read::<u32>(service + LOADED_PATH_COUNT) as usize)
+            .min(read::<u32>(header + FS_HEADER_PATH_COUNT) as usize);
+        let data_count = read::<u32>(service + LOADED_DATA_COUNT);
+        let mut out = HashMap::new();
+        for index in 0..path_count {
+            let slot = table + index * 8;
+            if read::<u8>(slot + 4) == 0 {
+                continue;
+            }
+            let data_index = read::<u32>(slot);
+            if data_index == RESOURCE_NONE || data_index >= data_count || out.contains_key(&data_index) {
+                continue;
+            }
+            let record = records + data_index as usize * DATA_RECORD_STRIDE;
+            if read::<u8>(record + DATA_RECORD_STATE) != STATE_LOADED || read::<usize>(record) == 0 {
+                continue;
+            }
+            let entry = paths + index * FILE_PATH_STRIDE;
+            out.insert(data_index, ((read::<u8>(entry + 4) as u64) << 32) | read::<u32>(entry) as u64);
+        }
+        Some(out)
+    }
+
+    pub(super) fn start() {
+        let _ = std::thread::Builder::new().name("dionysus_loaded".to_string()).spawn(|| {
+            let start = Instant::now();
+            let size_of = unsafe { crate::css_registration::lookup_symbol(b"arcrop_get_decompressed_size\0") }
+                .map(|address| unsafe { core::mem::transmute::<usize, SizeFn>(address) });
+            let mut sizes: HashMap<u64, usize> = HashMap::new();
+            let mut previous: HashMap<u32, u64> = HashMap::new();
+            loop {
+                std::thread::sleep(Duration::from_millis(INTERVAL_MS));
+                let Some(now) = (unsafe { snapshot() }) else {
+                    continue;
+                };
+                let mut size = |hash: u64| {
+                    *sizes.entry(hash).or_insert_with(|| {
+                        let mut out = 0usize;
+                        match size_of {
+                            Some(function) if unsafe { function(hash, &mut out) } => out,
+                            _ => 0,
+                        }
+                    })
+                };
+                let added: Vec<u64> =
+                    now.iter().filter(|(data, hash)| previous.get(data) != Some(hash)).map(|(_, hash)| *hash).collect();
+                let removed: Vec<u64> =
+                    previous.iter().filter(|(data, hash)| now.get(data) != Some(hash)).map(|(_, hash)| *hash).collect();
+                if added.is_empty() && removed.is_empty() {
+                    continue;
+                }
+                let added_bytes: usize = added.iter().map(|hash| size(*hash)).sum();
+                let removed_bytes: usize = removed.iter().map(|hash| size(*hash)).sum();
+                let total: usize = now.values().map(|hash| size(*hash)).sum();
+                let (used, total_memory) = super::snapshot();
+                skyline::println!(
+                    "[loaded] {:.1} s: +{} files +{} KiB, -{} files -{} KiB; {} files {} MiB loaded; memory {} of {} MiB",
+                    start.elapsed().as_secs_f32(),
+                    added.len(),
+                    added_bytes >> 10,
+                    removed.len(),
+                    removed_bytes >> 10,
+                    now.len(),
+                    total >> 20,
+                    super::mib(used),
+                    super::mib(total_memory)
+                );
+                for hash in &added {
+                    skyline::println!("[loaded] + {hash:#012x} {}", size(*hash));
+                }
+                for hash in &removed {
+                    skyline::println!("[loaded] - {hash:#012x} {}", size(*hash));
+                }
+                previous = now;
+            }
+        });
+    }
+}
+
+#[cfg(feature = "diag_memory_timeline")]
 fn start_timeline() {
+    loaded_files::start();
     let _ = std::thread::Builder::new().name("dionysus_memory".to_string()).spawn(|| {
         let start = Instant::now();
         let mut last = 0u64;
         loop {
             let (used, total) = snapshot();
             if used.abs_diff(last) >= 8 << 20 {
-                skyline::println!(
+                note(format!(
                     "[memory] timeline {:.1} s: {} of {} MiB in use",
                     start.elapsed().as_secs_f32(),
                     mib(used),
                     mib(total)
-                );
+                ));
                 last = used;
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -119,6 +264,7 @@ fn start_timeline() {
 }
 
 pub fn install() {
+    rotate_log();
     #[cfg(feature = "diag_memory_timeline")]
     start_timeline();
     let (used, total) = snapshot();
@@ -127,28 +273,28 @@ pub fn install() {
     let slot = match import_slot(&read, base, ALLOCATE) {
         Ok(slot) => slot as usize,
         Err(reason) => {
-            skyline::println!(
+            note(format!(
                 "[memory] {} of {} MiB in use at boot; REFUSED the allocation watch: {reason}",
                 mib(used),
                 mib(total)
-            );
+            ));
             return;
         }
     };
     let original = unsafe { core::ptr::read_volatile(slot as *const usize) };
     if original == 0 {
-        skyline::println!("[memory] REFUSED the allocation watch: the game's {ALLOCATE} slot {slot:#x} is empty");
+        note(format!("[memory] REFUSED the allocation watch: the game's {ALLOCATE} slot {slot:#x} is empty"));
         return;
     }
     ORIGINAL.store(original, Ordering::Release);
     if !unsafe { crate::tls_keys::write_slot(slot, allocate_pages as *const () as usize) } {
-        skyline::println!("[memory] REFUSED the allocation watch: slot {slot:#x} could not be written");
+        note(format!("[memory] REFUSED the allocation watch: slot {slot:#x} could not be written"));
         return;
     }
-    skyline::println!(
+    note(format!(
         "[memory] {} of {} MiB in use at boot; watching the game's allocations (slot {:#x})",
         mib(used),
         mib(total),
         slot as u64 - base
-    );
+    ));
 }

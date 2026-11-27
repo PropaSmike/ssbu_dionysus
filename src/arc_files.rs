@@ -13,7 +13,7 @@ const MAX_COPY: usize = 64 << 20;
 
 type DecompressedSizeFn = unsafe extern "C" fn(u64, *mut usize) -> bool;
 
-unsafe fn service() -> Option<usize> {
+pub(crate) unsafe fn service() -> Option<usize> {
     let service = core::ptr::read_volatile((crate::game::addr(ARC_SERVICE_GLOBAL)) as *const usize);
     (service != 0).then_some(service)
 }

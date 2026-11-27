@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dionysus_core::memory_watch::mib;
 use dionysus_core::settings::TextureBudget;
@@ -45,7 +45,11 @@ const INFO_REGIONAL: u32 = 1 << 15;
 const INFO_LOCALIZED: u32 = 1 << 16;
 const DIRECTORY_FILE_LIMIT: u32 = 8192;
 
+const INDEX_WAIT_LIMIT_MS: u64 = 180_000;
+const INDEX_WAIT_STEP_MS: u64 = 20;
+
 static MODE: AtomicU32 = AtomicU32::new(MODE_OFF);
+static CONFIGURED: AtomicU32 = AtomicU32::new(MODE_OFF);
 static INDEX: OnceLock<HashMap<u64, Option<PathBuf>>> = OnceLock::new();
 static RECORDS: Mutex<Option<HashMap<u64, Record>>> = Mutex::new(None);
 static MATCH_START_USED: AtomicU64 = AtomicU64::new(0);
@@ -218,7 +222,7 @@ static SERVE_LOG: AtomicU32 = AtomicU32::new(0);
 
 fn serve_note(hash: u64, length: usize, read: usize, outcome: &str) {
     if SERVE_LOG.fetch_add(1, Ordering::AcqRel) < 64 {
-        skyline::println!("[textures] could not serve {hash:#x} (buffer {length:#x}, file {read:#x}): {outcome}");
+        crate::memory_watch::note(format!("[textures] could not serve {hash:#x} (buffer {length:#x}, file {read:#x}): {outcome}"));
     }
 }
 
@@ -248,7 +252,7 @@ extern "C" fn serve(hash: u64, buffer: *mut u8, length: usize, out_size: &mut us
         match CAPS.iter().filter_map(|&cap| trim(&data, cap)).find(|out| out.len() == table) {
             Some(out) => out,
             None => {
-                skyline::println!("[textures] could not trim {hash:#x} to {table:#x} bytes; the file is not what was planned");
+                crate::memory_watch::note(format!("[textures] could not trim {hash:#x} to {table:#x} bytes; the file is not what was planned"));
                 return false;
             }
         }
@@ -307,10 +311,10 @@ pub(crate) unsafe fn before_directory(directory: u32) {
             let data_flags = read_u32(entry + FILE_DATA_FLAGS);
             if data_flags & DATA_COMPRESSED != 0 || comp > ADDED_FILE_BASE_LIMIT {
                 if GAME_FILES_SAID.fetch_add(1, Ordering::AcqRel) == 0 {
-                    skyline::println!(
+                    crate::memory_watch::note(format!(
                         "[textures] {} is left at full size: it replaces a game file, and the game fills its buffer with the original first",
                         label(path)
-                    );
+                    ));
                 }
                 continue;
             }
@@ -416,7 +420,7 @@ pub(crate) unsafe fn before_directory(directory: u32) {
         Some(cap) => format!("at most {cap} px"),
         None => "full size again".to_string(),
     };
-    skyline::println!(
+    crate::memory_watch::note(format!(
         "[textures] {}: {} textures {what}, {} -> {} MiB ({} MiB free, this folder {} MiB)",
         first.unwrap_or_default(),
         writes.len(),
@@ -424,10 +428,26 @@ pub(crate) unsafe fn before_directory(directory: u32) {
         mib(after),
         mib(free),
         mib(needed)
-    );
+    ));
+}
+
+fn wait_for_index() {
+    if CONFIGURED.load(Ordering::Acquire) == MODE_OFF || INDEX.get().is_some() {
+        return;
+    }
+    let start = Instant::now();
+    while INDEX.get().is_none() && start.elapsed() < Duration::from_millis(INDEX_WAIT_LIMIT_MS) {
+        std::thread::sleep(Duration::from_millis(INDEX_WAIT_STEP_MS));
+    }
+    crate::memory_watch::note(format!(
+        "[textures] the match started loading before the texture list was ready; waited {} ms{}",
+        start.elapsed().as_millis(),
+        if INDEX.get().is_some() { "" } else { " and it is still not ready, so textures load at full size" }
+    ));
 }
 
 pub(crate) fn match_loading() {
+    wait_for_index();
     let (used, total) = crate::memory_watch::snapshot();
     MATCH_START_USED.store(used, Ordering::Release);
     PLANNED.store(0, Ordering::Release);
@@ -436,10 +456,10 @@ pub(crate) fn match_loading() {
     MATCH_CAP.store(level.unwrap_or(0), Ordering::Release);
     if MODE.load(Ordering::Acquire) == MODE_WHEN_NEEDED {
         if let Some(cap) = level {
-            skyline::println!(
+            crate::memory_watch::note(format!(
                 "[textures] {} MiB free as a {players}-player match loads: pack textures load at most {cap} px",
                 mib(total.saturating_sub(used))
-            );
+            ));
         }
     }
 }
@@ -461,7 +481,7 @@ pub(crate) fn match_unloaded() {
         restored += 1;
     }
     if restored > 0 {
-        skyline::println!("[textures] {restored} trimmed textures back to full size for the next match");
+        crate::memory_watch::note(format!("[textures] {restored} trimmed textures back to full size for the next match"));
     }
 }
 
@@ -472,23 +492,24 @@ pub fn install(budget: TextureBudget) {
         TextureBudget::Always => MODE_ALWAYS,
     };
     if mode == MODE_OFF {
-        skyline::println!("[textures] off: fighter textures load at full size");
+        crate::memory_watch::note(format!("[textures] off: fighter textures load at full size"));
         return;
     }
+    CONFIGURED.store(mode, Ordering::Release);
     let spawned = std::thread::Builder::new().name("dionysus_textures".to_string()).spawn(move || {
         let start = Instant::now();
         let index = build_index();
         let usable = index.values().filter(|path| path.is_some()).count();
         let shared = index.len() - usable;
-        let _ = INDEX.set(index);
         MODE.store(mode, Ordering::Release);
-        skyline::println!(
+        let _ = INDEX.set(index);
+        crate::memory_watch::note(format!(
             "[textures] {}: {usable} pack fighter textures indexed in {} ms ({shared} shipped by two packs, left alone)",
             if mode == MODE_ALWAYS { "always on" } else { "on when a match needs the room" },
             start.elapsed().as_millis()
-        );
+        ));
     });
     if let Err(error) = spawned {
-        skyline::println!("[textures] REFUSED: the index thread did not start ({error})");
+        crate::memory_watch::note(format!("[textures] REFUSED: the index thread did not start ({error})"));
     }
 }
