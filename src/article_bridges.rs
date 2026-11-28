@@ -716,8 +716,10 @@ pub(crate) unsafe fn custom_article_owner_params(ctx: &mut skyline::hooks::Inlin
         ctx.registers[0].x() as usize,
     );
 
-    let owner = custom_articles::source_weapon_owner_kind(weapon_kind)
-        .filter(|_| custom_articles::runs_original_code(weapon_kind));
+    let owner = custom_articles::source_weapon_owner_kind(weapon_kind).filter(|_| {
+        custom_articles::runs_original_code(weapon_kind)
+            || custom_articles::other_fighter_source(weapon_kind).is_some()
+    });
     let loaded = match owner {
         Some(owner) => crate::fighter_params::ensure_kind_params_loaded(owner),
         None => false,
@@ -1222,6 +1224,9 @@ pub(crate) unsafe fn weapon_motion_setup_probe(object: *mut u8) -> u64 {
         return call_original!(object);
     }
     let _window = crate::article_kind_facade::set_up_window(object as usize);
+    if let Some(source) = custom_articles::other_fighter_source(core::ptr::read_volatile(object.add(0xc) as *const i32)) {
+        crate::fighter_params::ensure_kind_params_loaded(source);
+    }
 
     #[cfg(feature = "diag_article_motion")]
     let kind = core::ptr::read_volatile(object.add(0xc) as *const i32);

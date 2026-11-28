@@ -37,6 +37,11 @@ Each article needs a folder of its own. Read
 `MY_FIGHTER.article("beam").index()` right before you use it, never earlier,
 and never fall back to 0. `MY_FIGHTER.article("beam").spawn(boma)` does both.
 
+An article copied from a fighter other than your base loads that fighter's
+`vl.prc` with yours (its `cmn` folder, about 1.5 MB), since some articles read
+it even when that fighter is not in the match. Ship
+`fighter/<your name>/param/<that fighter>_vl.prc` to use your own copy instead.
+
 The weapon kind is assigned at boot. With Smashline 2.0, Smashline numbers
 it, shared with other mods' `clone_weapon` calls; otherwise the engine does.
 Read `MY_FIGHTER.article("beam").weapon_kind()`; never assume `615 + n`.

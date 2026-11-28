@@ -1104,6 +1104,10 @@ pub(crate) unsafe fn substitute_param_file(kind: i32, index: i32) -> i32 {
                 Err(reason) => tried.push(format!("{ours} ({reason})")),
             }
         }
+        if file_resident(from).is_ok() {
+            skip_log(&format!("{vanilla} is resident and no registered pack ships its own; keeping it"));
+            return index;
+        }
         skip_log(&format!(
             "{vanilla} is not resident and no registered pack ships a usable copy; {source}'s params will be defaults only. Tried: {}",
             tried.join(", ")

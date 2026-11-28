@@ -237,6 +237,26 @@ pub(crate) unsafe fn request_append_group(context: usize, kind: i32) {
             ],
         );
     }
+    for source in crate::custom_articles::other_fighter_sources(kind, definition.resource_name) {
+        let Some(name) = crate::custom_articles::fighter_name(source).and_then(|name| name.to_str().ok()) else {
+            continue;
+        };
+        let shipped = format!("fighter/{}/param/{name}_vl.prc", definition.resource_name);
+        if crate::item_params::scan_file_path_index(crate::hash40::hash40(&shipped)).is_some() {
+            continue;
+        }
+        let group = directory_at(service, &format!("fighter/{name}/cmn"));
+        let flags = request(service, context, group);
+        fiber_note(
+            b"[articleparams] the article source's param group is requested with the fighter",
+            &[
+                (b"kind", kind as u32 as u64),
+                (b"source", source as u32 as u64),
+                (b"group", group.map(|(index, _)| u64::from(index)).unwrap_or(u64::MAX)),
+                (b"flags", flags),
+            ],
+        );
+    }
     if definition.base_kind != APPEND_OWNER_KIND {
         if let Some((index, _)) = own {
             if LOG.fetch_add(1, Ordering::Relaxed) < LOG_BUDGET {

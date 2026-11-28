@@ -587,6 +587,42 @@ pub fn resource_owners_for_source_owner(source_owner_kind: i32) -> Vec<&'static 
     owners
 }
 
+fn copied_from_other_fighter(article: &CustomArticle) -> bool {
+    let table_base = crate::clone_definition(article.destination_kind)
+        .map_or(article.destination_kind, |definition| definition.base_kind);
+    article.source_owner_kind >= 0
+        && article.source_owner_kind != article.destination_kind
+        && article.source_owner_kind != table_base
+}
+
+pub fn other_fighter_sources(kind: i32, resource_name: &str) -> Vec<i32> {
+    let Ok(registry) = registry().read() else {
+        return Vec::new();
+    };
+    let mut owners = Vec::new();
+    for article in registry.iter().filter(|article| {
+        (article.destination_kind == kind || trimmed_text(article.resource_owner_name) == Some(resource_name))
+            && copied_from_other_fighter(article)
+    }) {
+        if !owners.contains(&article.source_owner_kind) {
+            owners.push(article.source_owner_kind);
+        }
+    }
+    owners
+}
+
+pub fn other_fighter_source(weapon_kind: i32) -> Option<i32> {
+    if !is_custom_weapon_kind(weapon_kind) {
+        return None;
+    }
+    registry()
+        .read()
+        .ok()?
+        .iter()
+        .find(|article| article.weapon_kind == weapon_kind && copied_from_other_fighter(article))
+        .map(|article| article.source_owner_kind)
+}
+
 pub fn inherited_child_owner(weapon_kind: i32) -> Option<(i32, i32)> {
     if is_custom_weapon_kind(weapon_kind) {
         return None;

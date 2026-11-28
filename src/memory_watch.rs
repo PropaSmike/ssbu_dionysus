@@ -90,9 +90,14 @@ pub(crate) fn match_unloaded() {
 }
 
 unsafe extern "C" fn allocate_pages(address: u64, size: u64) -> u32 {
+    #[cfg(feature = "diag_memory_timeline")]
+    let caller = page_trace::entry();
     let original: AllocateFn = core::mem::transmute(ORIGINAL.load(Ordering::Acquire));
     let result = original(address, size);
     if result == 0 {
+        #[cfg(feature = "diag_memory_timeline")]
+        page_trace::allocated(address, size, note_peak(), caller);
+        #[cfg(not(feature = "diag_memory_timeline"))]
         note_peak();
         return 0;
     }
@@ -125,6 +130,170 @@ unsafe extern "C" fn allocate_pages(address: u64, size: u64) -> u32 {
 
 unsafe fn read_bytes(address: u64, length: usize) -> Option<Vec<u8>> {
     (address != 0).then(|| core::slice::from_raw_parts(address as *const u8, length).to_vec())
+}
+
+#[cfg(feature = "diag_memory_timeline")]
+mod page_trace {
+    use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use dionysus_core::memory_watch::import_slot;
+
+    type FreeFn = unsafe extern "C" fn(u64, u64) -> u32;
+    type RegionFn = unsafe extern "C" fn(*mut u64, u64) -> u32;
+
+    const FREE: &str = "_ZN2nn2os15FreeMemoryPagesEmm";
+    const REGION: &str = "_ZN2nn2os21AllocateAddressRegionEPmm";
+    const DEPTH: usize = 32;
+    const FIELDS: usize = 5 + DEPTH;
+    const RING: usize = 1 << 14;
+    const STACK_SPAN: usize = 1 << 20;
+    const KIND_ALLOCATE: u64 = 1;
+    const KIND_FREE: u64 = 2;
+    const KIND_REGION: u64 = 3;
+    const DRAIN_MS: u64 = 20;
+
+    static FREE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+    static REGION_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+    static HEAD: AtomicUsize = AtomicUsize::new(0);
+    static RECORDS: [[AtomicU64; FIELDS]; RING] = [const { [const { AtomicU64::new(0) }; FIELDS] }; RING];
+
+    #[inline(always)]
+    pub(super) unsafe fn entry() -> (usize, usize) {
+        let lr: usize;
+        let fp: usize;
+        core::arch::asm!("mov {0}, x30", "mov {1}, x29", out(reg) lr, out(reg) fp, options(nomem, nostack, preserves_flags));
+        (lr, fp)
+    }
+
+    unsafe fn read(address: usize) -> usize {
+        core::ptr::read_volatile(address as *const usize)
+    }
+
+    pub(super) unsafe fn record(kind: u64, address: u64, size: u64, extra: u64, (lr, fp): (usize, usize)) {
+        let index = HEAD.fetch_add(1, Ordering::AcqRel);
+        let slot = &RECORDS[index % RING];
+        slot[1].store(kind, Ordering::Relaxed);
+        slot[2].store(address, Ordering::Relaxed);
+        slot[3].store(size, Ordering::Relaxed);
+        slot[4].store(extra, Ordering::Relaxed);
+        let mut depth = 0;
+        slot[5].store(lr as u64, Ordering::Relaxed);
+        depth += 1;
+        let mut frame = if fp != 0 && fp & 0xf == 0 && read(fp + 8) == lr { read(fp) } else { fp };
+        while depth < DEPTH {
+            if frame == 0 || frame & 0xf != 0 {
+                break;
+            }
+            let return_address = read(frame + 8);
+            if return_address == 0 {
+                break;
+            }
+            slot[5 + depth].store(return_address as u64, Ordering::Relaxed);
+            depth += 1;
+            let next = read(frame);
+            if next <= frame || next - frame > STACK_SPAN {
+                break;
+            }
+            frame = next;
+        }
+        if depth < DEPTH {
+            slot[5 + depth].store(0, Ordering::Relaxed);
+        }
+        slot[0].store(index as u64 + 1, Ordering::Release);
+    }
+
+    fn place(address: u64) -> String {
+        let base = crate::game::raw_text_base() as u64;
+        if address >= base && address < base + 0x0600_0000 {
+            format!("main+{:#x}", address - base)
+        } else {
+            format!("{address:#x}")
+        }
+    }
+
+    fn drain() {
+        let mut next = 0usize;
+        loop {
+            std::thread::sleep(Duration::from_millis(DRAIN_MS));
+            let head = HEAD.load(Ordering::Acquire);
+            if head.saturating_sub(next) > RING {
+                skyline::println!("[pages] lost {} records", head - next - RING);
+                next = head - RING;
+            }
+            while next < head {
+                let slot = &RECORDS[next % RING];
+                let stamp = slot[0].load(Ordering::Acquire);
+                if stamp < next as u64 + 1 {
+                    break;
+                }
+                if stamp > next as u64 + 1 {
+                    next += 1;
+                    continue;
+                }
+                let kind = slot[1].load(Ordering::Relaxed);
+                let address = slot[2].load(Ordering::Relaxed);
+                let size = slot[3].load(Ordering::Relaxed);
+                let extra = slot[4].load(Ordering::Relaxed);
+                let mut chain = String::new();
+                for field in &slot[5..] {
+                    let value = field.load(Ordering::Relaxed);
+                    if value == 0 {
+                        break;
+                    }
+                    if !chain.is_empty() {
+                        chain.push(' ');
+                    }
+                    chain.push_str(&place(value));
+                }
+                match kind {
+                    KIND_ALLOCATE => skyline::println!("[pages] + {address:#x} {size:#x} {} {chain}", extra >> 20),
+                    KIND_FREE => skyline::println!("[pages] - {address:#x} {size:#x} {extra:#x} {chain}"),
+                    KIND_REGION => skyline::println!("[region] {size:#x} -> {address:#x} {extra:#x} {chain}"),
+                    _ => {}
+                }
+                next += 1;
+            }
+        }
+    }
+
+    unsafe extern "C" fn free_pages(address: u64, size: u64) -> u32 {
+        let caller = entry();
+        let original: FreeFn = core::mem::transmute(FREE_ORIGINAL.load(Ordering::Acquire));
+        let result = original(address, size);
+        record(KIND_FREE, address, size, result as u64, caller);
+        result
+    }
+
+    unsafe extern "C" fn allocate_region(out_address: *mut u64, size: u64) -> u32 {
+        let caller = entry();
+        let original: RegionFn = core::mem::transmute(REGION_ORIGINAL.load(Ordering::Acquire));
+        let result = original(out_address, size);
+        let address = if out_address.is_null() { 0 } else { *out_address };
+        record(KIND_REGION, address, size, result as u64, caller);
+        result
+    }
+
+    pub(super) fn allocated(address: u64, size: u64, used: u64, caller: (usize, usize)) {
+        unsafe { record(KIND_ALLOCATE, address, size, used, caller) };
+    }
+
+    pub(super) fn install(read: &dyn Fn(u64, usize) -> Option<Vec<u8>>, base: u64) {
+        let _ = std::thread::Builder::new().name("dionysus_pages".to_string()).spawn(drain);
+        for (name, hook, original) in [
+            (FREE, free_pages as *const () as usize, &FREE_ORIGINAL),
+            (REGION, allocate_region as *const () as usize, &REGION_ORIGINAL),
+        ] {
+            match import_slot(read, base, name) {
+                Ok(slot) => unsafe {
+                    original.store(core::ptr::read_volatile(slot as *const usize), Ordering::Release);
+                    let written = crate::tls_keys::write_slot(slot as usize, hook);
+                    skyline::println!("[pages] tracing {name} (slot {:#x}): {written}", slot - base);
+                },
+                Err(reason) => skyline::println!("[pages] REFUSED tracing {name}: {reason}"),
+            }
+        }
+    }
 }
 
 #[cfg(feature = "diag_memory_timeline")]
@@ -287,6 +456,8 @@ pub fn install() {
         return;
     }
     ORIGINAL.store(original, Ordering::Release);
+    #[cfg(feature = "diag_memory_timeline")]
+    page_trace::install(&read, base);
     if !unsafe { crate::tls_keys::write_slot(slot, allocate_pages as *const () as usize) } {
         note(format!("[memory] REFUSED the allocation watch: slot {slot:#x} could not be written"));
         return;
