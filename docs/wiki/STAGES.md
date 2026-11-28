@@ -198,7 +198,8 @@ A stage made only as a battle form (like a Battlefield-form replacement) sets
 `normal_tree = "battle"`: the battle folder then supplies every form, Normal
 included, and no normal folder is needed. It implies `ships_battle_tree =
 true`. Pick a `donor` without Normal-form gimmicks, such as `battlefield`:
-the Normal form runs the donor's Normal-form code.
+the Normal form runs the donor's Normal-form code, and reads the donor's
+Normal-form `.stdat` from `battle/param/` under its own name.
 
 Each form can have its own collision, settings, models, camera, effects and
 sounds, so test every form you enable.
