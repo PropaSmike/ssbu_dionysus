@@ -1,4 +1,4 @@
-pub const DEFAULT_TEXT: &str = "gliding = true\nstage_select_ui = \"vanilla\"\n";
+pub const DEFAULT_TEXT: &str = "gliding = true\nstage_select_ui = \"vanilla\"\nnro_overflow = \"off\" # warning : big modpacks may still crash the game on console due to a 4gb RAM limit\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StageSelectUi {
@@ -68,7 +68,7 @@ impl Default for Settings {
             stage_select_ui: StageSelectUi::Vanilla,
             article_kind_facade: true,
             stage_donor_tests: true,
-            nro_overflow: NroOverflow::WhenFull,
+            nro_overflow: NroOverflow::Off,
             texture_budget: TextureBudget::WhenNeeded,
         }
     }
@@ -94,7 +94,7 @@ fn stage_select_ui(value: &str) -> Option<StageSelectUi> {
 
 fn nro_overflow(value: &str) -> Option<NroOverflow> {
     let value = value.trim_matches('"').trim();
-    [NroOverflow::WhenFull, NroOverflow::Always, NroOverflow::Off]
+    [NroOverflow::Off, NroOverflow::WhenFull, NroOverflow::Always]
         .into_iter()
         .find(|choice| value.eq_ignore_ascii_case(choice.name()))
 }
@@ -148,7 +148,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             "nro_overflow" => match nro_overflow(value) {
                 Some(choice) => settings.nro_overflow = choice,
                 None => problems.push(format!(
-                    "line {}: nro_overflow = {value} is not when_full, always or off; ignored",
+                    "line {}: nro_overflow = {value} is not off, when_full or always; ignored",
                     index + 1
                 )),
             },
@@ -237,13 +237,17 @@ mod tests {
     }
 
     #[test]
-    fn nros_past_the_limit_are_mapped_unless_turned_off() {
-        assert_eq!(Settings::default().nro_overflow, NroOverflow::WhenFull);
+    fn nros_past_the_limit_are_mapped_only_when_turned_on() {
+        assert_eq!(Settings::default().nro_overflow, NroOverflow::Off);
+        assert_eq!(parse(DEFAULT_TEXT).0.nro_overflow, NroOverflow::Off);
+        assert!(DEFAULT_TEXT.contains("nro_overflow = \"off\" # warning : big modpacks may still crash the game"));
+        assert_eq!(parse("gliding = true\n").0.nro_overflow, NroOverflow::Off);
+        assert_eq!(parse("nro_overflow = \"when_full\"").0.nro_overflow, NroOverflow::WhenFull);
         assert_eq!(parse("nro_overflow = \"always\"").0.nro_overflow, NroOverflow::Always);
         assert_eq!(parse("nro_overflow = OFF # test").0.nro_overflow, NroOverflow::Off);
         let (settings, problems) = parse("nro_overflow = \"sometimes\"\n");
-        assert_eq!(settings.nro_overflow, NroOverflow::WhenFull);
-        assert!(problems[0].contains("when_full, always or off"));
+        assert_eq!(settings.nro_overflow, NroOverflow::Off);
+        assert!(problems[0].contains("off, when_full or always"));
     }
 
     #[test]

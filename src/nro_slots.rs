@@ -543,7 +543,7 @@ unsafe fn arm(mode: u32) -> Result<String, String> {
 pub fn install(overflow: NroOverflow) {
     let mode = match overflow {
         NroOverflow::Off => {
-            skyline::println!("[nroslots] off: ro's NRO limit stays the limit");
+            skyline::println!("[nroslots] off: ro's NRO limit stays the limit; nro_overflow = \"when_full\" in settings.toml loads past it");
             return;
         }
         NroOverflow::WhenFull => MODE_WHEN_FULL,

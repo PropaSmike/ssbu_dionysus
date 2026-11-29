@@ -56,6 +56,7 @@ The first boot writes `sd:/ultimate/dionysus/settings.toml`:
 ```toml
 gliding = true
 stage_select_ui = "vanilla"
+nro_overflow = "off" # warning : big modpacks may still crash the game on console due to a 4gb RAM limit
 ```
 
 `article_kind_facade` is not written but defaults to `true`; see
@@ -76,10 +77,12 @@ Dionysus can add buttons for stages past the 121 the game has:
 Nothing changes until there are more stages than buttons. With `vanilla`, a
 screen that is not a plain grid is left alone and the log says so.
 
-`nro_overflow` is not written but defaults to `"when_full"`. Atmosphere loads
-at most 64 NROs (plugins and the game's fighter code) per game. Past that,
-Dionysus loads them itself. `"off"` keeps the limit. `"always"` makes Dionysus
-load every NRO after it starts, to test it on an emulator, which has no limit.
+`nro_overflow` is off by default. Atmosphere loads at most 64 NROs (plugins
+and the game's fighter code) per game. `"when_full"` makes Dionysus load the
+ones past that itself. A modpack that big may still crash the game on a Switch,
+which has 4 GB of RAM. `"always"` makes Dionysus load every NRO after it
+starts, to test it on an emulator, which has no limit. A `settings.toml` from
+an older release has no `nro_overflow` line; add it to turn this on.
 
 `texture_budget` is not written but defaults to `"when_needed"`. As each match
 loads, Dionysus checks how much memory is free for its number of players and
