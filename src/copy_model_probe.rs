@@ -12,9 +12,18 @@ const MODEL_NUMDLB: &[u8] = b"model.numdlb\0";
 
 const CONTEXT_REPORTS: u32 = 48;
 const EMPTY_REPORTS: u32 = 24;
+const WAIT_REPORTS: u32 = 24;
+const DATA_WAIT_MS: u32 = 3000;
 
 static CONTEXT_LOG: AtomicU32 = AtomicU32::new(0);
 static EMPTY_LOG: AtomicU32 = AtomicU32::new(0);
+static WAIT_LOG: AtomicU32 = AtomicU32::new(0);
+
+#[skyline::from_offset(crate::game::rel(0x3540450))]
+fn add_to_res_service(service: usize, file_path: u32);
+
+#[skyline::from_offset(crate::game::rel(0x3540560))]
+fn remove_from_res_service(service: usize, file_path: u32);
 
 #[skyline::from_offset(crate::game::rel(0x35c2040))]
 fn resolve_relative_path(search_path: u32, relative: *const u8) -> u32;
@@ -188,6 +197,36 @@ fn ticket(counter: &AtomicU32, cap: u32) -> Option<u32> {
     (n < cap).then_some(n)
 }
 
+unsafe fn hold_model_file(search_path: u32) -> Option<(usize, u32)> {
+    if search_path == NOT_FOUND {
+        return None;
+    }
+    let service = service().ok()?;
+    let file_path = resolve_relative_path(search_path, MODEL_NUMDLB.as_ptr());
+    if file_path == NOT_FOUND {
+        return None;
+    }
+    add_to_res_service(service, file_path);
+    Some((service, file_path))
+}
+
+unsafe fn marked_loaded_without_data(search_path: u32) -> bool {
+    let state = inspect(search_path);
+    state.stop == "resident" && core::ptr::read_volatile(state.record as *const usize) == 0
+}
+
+unsafe fn wait_for_model_data(search_path: u32) -> Result<u32, u32> {
+    let mut waited = 0;
+    while marked_loaded_without_data(search_path) {
+        if waited >= DATA_WAIT_MS {
+            return Err(waited);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        waited += 1;
+    }
+    Ok(waited)
+}
+
 #[skyline::hook(offset = crate::game::rel(MODEL_BUILD))]
 pub(crate) unsafe fn model_build_probe(
     out: *mut u64,
@@ -199,8 +238,37 @@ pub(crate) unsafe fn model_build_probe(
     } else {
         core::ptr::read_volatile(search_path)
     };
+    let held = hold_model_file(search);
+    if let Some((service, file_path)) = held {
+        match wait_for_model_data(search) {
+            Ok(0) => {}
+            Ok(waited) => {
+                if let Some(n) = ticket(&WAIT_LOG, WAIT_REPORTS) {
+                    crate::dbg_log_public(&format!(
+                        "[copymodel] #{n} search={search:#x} file={file_path:#x}: the model was marked loaded before its data arrived; waited {waited} ms"
+                    ));
+                }
+            }
+            Err(waited) => {
+                remove_from_res_service(service, file_path);
+                if !out.is_null() {
+                    core::ptr::write_volatile(out, 0);
+                    core::ptr::write_volatile(out.add(1), 0);
+                }
+                if let Some(n) = ticket(&WAIT_LOG, WAIT_REPORTS) {
+                    crate::dbg_log_public(&format!(
+                        "[copymodel] #{n} search={search:#x} file={file_path:#x}: the model is marked loaded but its data did not arrive in {waited} ms; built empty instead of reading address 0x20"
+                    ));
+                }
+                return 0;
+            }
+        }
+    }
     let copy_kind = crate::kirby_copy::active_kirby_copy_kind();
     let result = call_original!(out, search_path, variant);
+    if let Some((service, file_path)) = held {
+        remove_from_res_service(service, file_path);
+    }
     let empty = !out.is_null()
         && core::ptr::read_volatile(out) == 0
         && core::ptr::read_volatile(out.add(1)) == 0;
