@@ -574,9 +574,9 @@ pub(crate) unsafe fn register_one_csk_css_slot(
         type AddNarrationFn = unsafe extern "C" fn(*mut i8) -> bool;
         if let Some(add_narration_addr) = lookup_symbol(b"add_narration_characall_entry\0") {
             let add_narration: AddNarrationFn = core::mem::transmute(add_narration_addr);
-            let mut owned = narration.as_bytes().to_vec();
-            owned.push(0);
-            let added = add_narration(owned.as_mut_ptr().cast::<i8>());
+            // CSK takes ownership of the string and frees it.
+            let owned = std::ffi::CString::new(narration).unwrap_or_default();
+            let added = add_narration(owned.into_raw().cast::<i8>());
             skyline::println!(
                 "[css118] narration {narration} for {}: {}",
                 definition.resource_name,
