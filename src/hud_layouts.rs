@@ -69,6 +69,15 @@ const PANE_VISIBLE: u8 = 1;
 const PANE_MATRIX_DIRTY: u8 = 1 << 4;
 const PLAY_SPEED: f32 = 1.0;
 
+// Player cards: p1..p4 in 1-4 player matches; the smaller p1_2..p4_2 and p5..p8 in 5-8 player matches. A layout
+// follows whichever card the game shows, and shows its own LARGE_CARD_PANE / SMALL_CARD_PANE (if any) to match.
+const LARGE_CARD: usize = 0;
+const SMALL_CARD: usize = 1;
+const LARGE_CARD_PANE: &str = "large_card";
+const SMALL_CARD_PANE: &str = "small_card";
+const LARGE_CARDS: usize = 4;
+const SWITCH_REPORTS: usize = 16;
+
 const REQUEST_REPORTS: usize = 4;
 const BUILD_REPORTS: usize = 16;
 const ACT_REPORTS: usize = 12;
@@ -126,6 +135,8 @@ struct Instance {
     layout: usize,
     root: usize,
     card: usize,
+    cards: [usize; 2],
+    on_small: Option<bool>,
     shown: bool,
     animations: Vec<(String, [usize; 2])>,
     panes: Vec<(String, usize, usize)>,
@@ -157,6 +168,7 @@ static REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static BUILDS: AtomicUsize = AtomicUsize::new(0);
 static ACTS: AtomicUsize = AtomicUsize::new(0);
 static CARDS: AtomicUsize = AtomicUsize::new(0);
+static SWITCHES: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn register(kind: i32, path: &str) -> Result<(), String> {
     check_layout(path)?;
@@ -357,7 +369,49 @@ impl Instance {
         Ok(())
     }
 
-    unsafe fn follow(&self) {
+    /// Follows whichever of the player's two cards is shown; keeps the current one while that's unclear.
+    unsafe fn pick_card(&mut self) {
+        if self.cards == [0, 0] {
+            return;
+        }
+        let shown = |card: usize| {
+            card != 0 && read::<u8>(card + PANE_FLAGS) & PANE_VISIBLE != 0 && read::<u8>(card + PANE_GLOBAL_ALPHA) != 0
+        };
+        let small = match (shown(self.cards[LARGE_CARD]), shown(self.cards[SMALL_CARD])) {
+            (false, true) => true,
+            (true, false) => false,
+            _ => self.on_small.unwrap_or(self.cards[LARGE_CARD] == 0),
+        };
+        if self.on_small == Some(small) {
+            return;
+        }
+        self.on_small = Some(small);
+        self.card = self.cards[if small { SMALL_CARD } else { LARGE_CARD }];
+        let mut placed = Vec::new();
+        for (name, on) in [(LARGE_CARD_PANE, !small), (SMALL_CARD_PANE, small)] {
+            if self.perform(&HudAction::Show(name, on)).is_ok() {
+                placed.push(name);
+            }
+        }
+        if SWITCHES.fetch_add(1, Ordering::Relaxed) < SWITCH_REPORTS {
+            let flags = |card: usize| {
+                if card == 0 { "none".to_string() } else {
+                    format!("flags {:#x} alpha {}", read::<u8>(card + PANE_FLAGS), read::<u8>(card + PANE_GLOBAL_ALPHA))
+                }
+            };
+            crate::dbg_log_public(&format!(
+                "[hudlayout] entry {} follows its {} card (large: {}; small: {}); the layout's own {:?} panes set",
+                self.entry,
+                if small { "small" } else { "large" },
+                flags(self.cards[LARGE_CARD]),
+                flags(self.cards[SMALL_CARD]),
+                placed
+            ));
+        }
+    }
+
+    unsafe fn follow(&mut self) {
+        self.pick_card();
         if self.card == 0 {
             return;
         }
@@ -453,11 +507,17 @@ impl Stage {
                 report("the entry has no HUD card; no layout".to_string());
                 continue;
             };
-            let card_name = format!("p{}", hud_index + 1);
-            let Some((card, _)) = find_pane(hud, &card_name) else {
-                report(format!("the battle HUD has no card {card_name}; no layout"));
+            let number = hud_index as usize + 1;
+            let large_name = format!("p{number}");
+            let small_name = if number <= LARGE_CARDS { format!("p{number}_2") } else { format!("p{number}") };
+            let card_pane = |name: &str| find_pane(hud, name).map(|(pane, _)| pane).unwrap_or(0);
+            let small = card_pane(&small_name);
+            let large = if number <= LARGE_CARDS { card_pane(&large_name) } else { 0 };
+            if large == 0 && small == 0 {
+                report(format!("the battle HUD has no card {large_name} or {small_name}; no layout"));
                 continue;
-            };
+            }
+            let card_name = if large != 0 { large_name } else { small_name.clone() };
             let Some((handle, layout, root)) = build_layout(loader, hash) else {
                 report(format!("{path} built no layout (is info/layout.info in the archive?)"));
                 continue;
@@ -468,12 +528,14 @@ impl Stage {
                 handle,
                 layout,
                 root,
-                card,
+                card: 0,
+                cards: [large, small],
+                on_small: None,
                 shown: false,
                 animations: Vec::new(),
                 panes: Vec::new(),
             });
-            report(format!("built {path} on card {card_name}"));
+            report(format!("built {path} on card {card_name} (small card {small_name}: {})", if small != 0 { "there" } else { "none" }));
         }
         let screens: Vec<Screen> = SCREENS.read().map(|screens| screens.clone()).unwrap_or_default();
         for (index, screen) in screens.iter().enumerate() {
@@ -502,6 +564,8 @@ impl Stage {
                 layout,
                 root,
                 card: 0,
+                cards: [0, 0],
+                on_small: None,
                 shown: false,
                 animations: Vec::new(),
                 panes: Vec::new(),
@@ -655,7 +719,7 @@ unsafe fn engine_hud_update(manager: usize) -> u64 {
         stage.build(hud);
     }
     stage.show(hud);
-    for instance in &stage.instances {
+    for instance in stage.instances.iter_mut() {
         instance.follow();
     }
     result
