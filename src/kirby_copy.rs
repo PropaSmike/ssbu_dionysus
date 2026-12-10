@@ -2533,6 +2533,42 @@ pub(crate) fn wpn_log_index() -> Option<u32> {
 }
 
 #[cfg(feature = "css_slot")]
+const ALL_COLORS: u8 = 0xff;
+
+/// Colors (bit n = cNN) worn by the match's clones that have Kirby copy articles; None if unknown.
+#[cfg(feature = "css_slot")]
+unsafe fn clone_colors_in_match() -> Option<u8> {
+    const FIGHTER_MANAGER: usize = 0x52b84f8;
+    let manager = core::ptr::read_volatile(crate::game::addr(FIGHTER_MANAGER) as *const usize);
+    if manager == 0 {
+        return None;
+    }
+    let mut colors = 0u8;
+    for entry in 0..8u8 {
+        let Some(kind) = crate::css_registration::entry_custom_kind(entry) else {
+            continue;
+        };
+        if !custom_articles::has_kirby_copy_articles(kind) {
+            continue;
+        }
+        let information = smash::app::lua_bind::FighterManager::get_fighter_information(
+            manager as *mut smash::app::FighterManager,
+            smash::app::FighterEntryID(entry as i32),
+        );
+        if information.is_null() {
+            return None;
+        }
+        let color = smash::app::lua_bind::FighterInformation::fighter_color(information);
+        dbg_log!("[copyarticle] entry {entry}: clone kind {kind} wears c{color:02}");
+        if color >= 8 {
+            return None;
+        }
+        colors |= 1 << color;
+    }
+    (colors != 0).then_some(colors)
+}
+
+#[cfg(feature = "css_slot")]
 #[skyline::hook(offset = crate::game::rel(OFF_WEAPON_PRELOAD))]
 pub(crate) unsafe fn weapon_preload_probe(
     x0: u64,
@@ -2547,6 +2583,7 @@ pub(crate) unsafe fn weapon_preload_probe(
     const FIGHTER_KIND_KIRBY: i32 = 6;
     let idx = wpn_log_index();
     let dynamic = if x1 as i32 == FIGHTER_KIND_KIRBY {
+        crate::prime_kirby_copy_articles();
         custom_articles::kirby_copy_dynamic_preload_header(clone_kind_in_match)
     } else {
         None
@@ -2563,12 +2600,15 @@ pub(crate) unsafe fn weapon_preload_probe(
 
     let base_ret = call_original!(x0, x1, x2, x3, x4, x5, x6, x7);
     if let Some((header, descriptor_count)) = dynamic {
-        for color in 0..8u64 {
+        // Copy articles use the copied clone's color, so only preload colors a clone in the match wears (all 8 if
+        // unknown). Each other color would wait out copy_model_probe's 3 s timeout.
+        let colors = clone_colors_in_match().unwrap_or(ALL_COLORS);
+        for color in (0..8u64).filter(|color| colors & (1 << color) != 0) {
             dbg_log!("[copyarticle] preload color={color} enter dynamic={descriptor_count}");
             let ret = call_original!(x0, x1, color, header as u64, x4, x5, x6, x7);
             dbg_log!("[copyarticle] preload color={color} exit ret={ret:#x}");
         }
-        dbg_log!("[copyarticle] preload colors=0..7 dynamic={descriptor_count} header={header:#x}");
+        dbg_log!("[copyarticle] preload colors={colors:#010b} dynamic={descriptor_count} header={header:#x}");
     }
 
     if let Some(n) = idx {
