@@ -1165,6 +1165,34 @@ unsafe fn any_live_resource_record() -> Option<usize> {
     })
 }
 
+/// Kinds whose param record is held until the match ends (hold_for_match).
+static HELD_FOR_MATCH: [AtomicBool; PARAM_NATIVE_KINDS as usize] =
+    [const { AtomicBool::new(false) }; PARAM_NATIVE_KINDS as usize];
+
+/// Holds a loaded record no fighter in the match holds yet. A fighter of that kind loading later in the match then
+/// reuses it, instead of loading over it and freeing the params articles were already built with.
+unsafe fn hold_for_match(kind: i32, record: usize) {
+    if HELD_FOR_MATCH[kind as usize].swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if hold_unconstructed_record(record) {
+        foreign_log(kind, "held for the match");
+    } else {
+        HELD_FOR_MATCH[kind as usize].store(false, Ordering::Relaxed);
+    }
+}
+
+/// Lets go of the hold_for_match holds, once the match's fighters are torn down.
+pub(crate) unsafe fn release_match_holds() {
+    for kind in 0..PARAM_NATIVE_KINDS {
+        if HELD_FOR_MATCH[kind as usize].swap(false, Ordering::Relaxed) {
+            if let Some(record) = record_of(kind) {
+                release_record_hold(record);
+            }
+        }
+    }
+}
+
 pub(crate) unsafe fn ensure_kind_params_loaded(kind: i32) -> bool {
     if kind < 0 || kind >= PARAM_NATIVE_KINDS {
         return false;
@@ -1173,6 +1201,7 @@ pub(crate) unsafe fn ensure_kind_params_loaded(kind: i32) -> bool {
         return false;
     };
     if read_pair(record).0 != 0 {
+        hold_for_match(kind, record);
         return true;
     }
     if FOREIGN_PAYLOAD[kind as usize].swap(0, Ordering::Relaxed) != 0 {
@@ -1218,6 +1247,7 @@ pub(crate) unsafe fn ensure_kind_params_loaded(kind: i32) -> bool {
         ),
     );
     report_owner_fields(kind, loaded.payload);
+    hold_for_match(kind, record);
     true
 }
 
