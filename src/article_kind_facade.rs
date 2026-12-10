@@ -32,6 +32,12 @@ static ORIGINAL_STOP: AtomicUsize = AtomicUsize::new(0);
 static SHOW_LOG: AtomicU32 = AtomicU32::new(0);
 static RESTORE_LOG: AtomicU32 = AtomicU32::new(0);
 
+/// Shown weapons that stopped recently: (minted kind, source kind, ticks left). A pocket keeps no weapon id, so this
+/// is how it finds the minted kind of what it took.
+static RECENT_STOPS: RwLock<Vec<(i32, i32, u8)>> = RwLock::new(Vec::new());
+const STOP_TICKS: u8 = 8;
+const STOPS_KEPT: usize = 16;
+
 type LifecycleFn = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64;
 
 fn enabled() -> bool {
@@ -62,6 +68,32 @@ fn forget(object: usize) -> Option<Shown> {
     let entry = shown.swap_remove(index);
     SHOWN_COUNT.store(shown.len(), Ordering::Release);
     Some(entry)
+}
+
+fn note_stop(entry: Shown) {
+    let Ok(mut stops) = RECENT_STOPS.write() else {
+        return;
+    };
+    if stops.len() >= STOPS_KEPT {
+        stops.remove(0);
+    }
+    stops.push((entry.minted, entry.source, STOP_TICKS));
+}
+
+/// One tick of the pocket watch: stops older than STOP_TICKS are forgotten.
+pub(crate) fn age_stops() {
+    let Ok(mut stops) = RECENT_STOPS.write() else {
+        return;
+    };
+    stops.retain_mut(|(_, _, ticks)| {
+        *ticks = ticks.saturating_sub(1);
+        *ticks != 0
+    });
+}
+
+/// The minted kind of the last recently stopped weapon shown as `source`.
+pub(crate) fn minted_kind_stopped_lately(source: i32) -> Option<i32> {
+    RECENT_STOPS.read().ok()?.iter().rev().find(|(_, shown, _)| *shown == source).map(|(minted, _, _)| *minted)
 }
 
 fn remember(entry: Shown) {
@@ -199,6 +231,9 @@ unsafe extern "C" fn weapon_start(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a
 }
 
 unsafe extern "C" fn weapon_stop(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+    if let Some(entry) = find(a0 as usize) {
+        note_stop(entry);
+    }
     through(&ORIGINAL_STOP, [a0, a1, a2, a3, a4, a5, a6, a7])
 }
 
