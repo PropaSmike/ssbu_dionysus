@@ -3278,6 +3278,9 @@ static OWNER_RESOLVE_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::At
 static GENERATOR_OWNER_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 #[cfg(feature = "css_slot")]
+static BUILDING_OWNER_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "css_slot")]
 pub(crate) static ARTICLE_GENERATOR_OWNER: crate::thread_context::ThreadScopedKind =
     crate::thread_context::ThreadScopedKind::new("article_generator_owner");
 
@@ -3417,6 +3420,19 @@ pub(crate) unsafe fn article_owner_kind_by_entry(module_accessor: u64) -> Option
         if n < 16 {
             dbg_log!(
                 "[ownerresolve] generated article boma={module_accessor:#x} takes its generator's owner {resolved:?} (its own link is not set yet)"
+            );
+        }
+        return resolved;
+    }
+    // A weapon built outside any article generation (Villager's and Isabelle's pocket pull-out) has no links until it
+    // has its kind: both read 0, the id of entry 0's fighter. Until then only a minted kind names a clone.
+    if smash::app::utility::get_kind(&mut *boma) < 0 {
+        let building = article_kind_facade::building_kind_of_boma(module_accessor as usize);
+        let resolved = building.and_then(custom_articles::custom_weapon_owner_kind);
+        let n = BUILDING_OWNER_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if n < 16 {
+            dbg_log!(
+                "[ownerresolve] building weapon boma={module_accessor:#x} kind {building:?}: no links yet, so its kind names the owner: {resolved:?}"
             );
         }
         return resolved;

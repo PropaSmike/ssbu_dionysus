@@ -107,6 +107,16 @@ pub(crate) unsafe fn minted_kind_of_object_id(id: u32) -> Option<i32> {
     minted_kind_of(object_of_id(id))
 }
 
+/// The kind a weapon is being built as (its minted kind if it has one), from its module accessor. None when the
+/// accessor isn't a weapon's own.
+pub(crate) unsafe fn building_kind_of_boma(boma: usize) -> Option<i32> {
+    let object = boma.checked_sub(WEAPON_SUBOBJECT)?;
+    if core::ptr::read_volatile((object + OBJECT_MODULE_ACCESSOR) as *const usize) != boma {
+        return None;
+    }
+    Some(minted_kind_of(object).unwrap_or_else(|| read_kind(object)))
+}
+
 pub(crate) struct SetUpWindow {
     object: usize,
     source: i32,
