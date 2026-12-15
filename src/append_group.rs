@@ -222,6 +222,24 @@ pub(crate) unsafe fn request_append_group(context: usize, kind: i32) {
     let movie_flags = request(service, context, movie);
     let own = directory_named(service, definition.resource_name, color);
     let own_flags = request(service, context, own);
+    // Load the clone's kirbycopy group in its own color too: copy articles use the clone's color, but the game only
+    // loads kirbycopy groups in Kirby's colors.
+    if crate::custom_articles::has_kirby_copy_articles(kind) {
+        let copy = directory_at(
+            service,
+            &format!("fighter/{}/kirbycopy/c{color:02}", definition.resource_name),
+        );
+        let copy_flags = request(service, context, copy);
+        fiber_note(
+            b"[copyarticle] the clone's own kirbycopy group is requested with it",
+            &[
+                (b"kind", kind as u32 as u64),
+                (b"color", color as u64),
+                (b"group", copy.map(|(index, _)| u64::from(index)).unwrap_or(u64::MAX)),
+                (b"flags", copy_flags),
+            ],
+        );
+    }
     if let Some(name) = crate::cpu_ai::chosen(kind)
         .and_then(crate::custom_articles::fighter_name)
         .and_then(|name| name.to_str().ok())

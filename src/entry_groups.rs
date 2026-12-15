@@ -904,6 +904,10 @@ unsafe fn entry_struct(entry: i32) -> Option<usize> {
     (entry != 0).then_some(entry)
 }
 
+pub(crate) unsafe fn entry_exists(entry_id: i32) -> bool {
+    entry_struct(entry_id).is_some()
+}
+
 pub(crate) unsafe fn entry_is_cpu(entry_id: i32) -> bool {
     let Some(entry) = entry_struct(entry_id) else {
         return false;

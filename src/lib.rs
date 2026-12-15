@@ -3824,6 +3824,29 @@ fn clone_kind_in_match(kind: i32) -> bool {
     }
 }
 
+/// Primes Kirby's copy articles for every registered clone. Called from Kirby's article preload, which can run before
+/// they would otherwise be primed (e.g. Kirby as player 1, the clone as player 2).
+#[cfg(feature = "css_slot")]
+pub(crate) unsafe fn prime_kirby_copy_articles() {
+    let Some(original) = static_fighter_data_hook_skyline_internal_original_fn.get() else {
+        return;
+    };
+    let getter: extern "C" fn(i32) -> *const StaticFighterData = core::mem::transmute(*original as *const ());
+    let owners = custom_articles::prime_kirby_copy_headers(|source_kind| {
+        if !(0..=NATIVE_FIGHTER_KIND_MAX).contains(&source_kind) {
+            return None;
+        }
+        let source = getter(source_kind);
+        if source.is_null() || (*source).static_article_info.is_null() {
+            return None;
+        }
+        Some(*((*source).static_article_info as *const custom_articles::StaticArticleData))
+    });
+    for owner in owners {
+        fighter_modules::request(owner);
+    }
+}
+
 unsafe fn append_custom_articles(
     kind: i32,
     blob: *const StaticFighterData,

@@ -137,6 +137,18 @@ fn kirby_copy_headers() -> &'static RwLock<Vec<KirbyCopyHeader>> {
     &HEADERS
 }
 
+/// Whether Kirby gets articles when he copies this fighter kind (answers before the copy headers are primed).
+pub fn has_kirby_copy_articles(target_kind: i32) -> bool {
+    registry()
+        .read()
+        .map(|articles| {
+            articles
+                .iter()
+                .any(|article| article.placement == ArticlePlacement::KirbyCopy { target_kind })
+        })
+        .unwrap_or(false)
+}
+
 struct KirbyCopyPreloadHeader {
     weapon_kinds: Vec<i32>,
     header: usize,
