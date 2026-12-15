@@ -268,6 +268,10 @@ charge.bflyt\0charge_in\0gauge\0\0\0\0
 
 - (0, 0) is the left edge of the percent on the damage card, +x right, +y up.
   The layout moves, scales, fades and hides with the card.
+- In 5-8 player matches the cards are smaller (the percent at 0.8 size) and
+  the layout isn't scaled down with them. Parts named `large_card` and
+  `small_card` show only on that size of card, so one layout can fit both;
+  the engine sets them, so don't `Show` them yourself.
 - The root pane belongs to the engine; hide a part under it instead.
 - Each player using the fighter gets its own copy.
 - `Show`, `Frame` and `Text` sent before the HUD appears apply when it does;
