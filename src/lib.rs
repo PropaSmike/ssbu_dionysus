@@ -2851,6 +2851,7 @@ unsafe extern "C" fn pocket_watch_tick(agent: &mut smash::lua2cpp::L2CFighterBas
     }
 
     article_owners::sweep(|object_id| smash::app::sv_battle_object::is_active(object_id));
+    article_kind_facade::age_stops();
 
     item_clones::sweep_live(|object_id| smash::app::sv_battle_object::is_active(object_id));
     POCKET_OWNER_ID[entry as usize].store(
@@ -2866,7 +2867,14 @@ unsafe extern "C" fn pocket_watch_tick(agent: &mut smash::lua2cpp::L2CFighterBas
             .swap(pickable, core::sync::atomic::Ordering::Relaxed),
     ];
     let held = smash::app::lua_bind::WorkModule::get_int(boma, POCKET_OBJECT_KIND);
-    let held = pocketed_article_minted_kind(boma, held).unwrap_or(held);
+    let just_took = pocket_just_took_weapon(boma, entry as usize);
+    let held = match pocketed_article_minted_kind(boma, held, just_took) {
+        Some(minted) => {
+            retarget_pocket_slots(object as usize, held, minted);
+            minted
+        }
+        None => held,
+    };
     pocket_item_tick(boma, entry as usize, held, contact);
     let previous =
         POCKET_PREVIOUS[entry as usize].swap(held, core::sync::atomic::Ordering::Relaxed);
@@ -2891,7 +2899,11 @@ unsafe extern "C" fn pocket_watch_tick(agent: &mut smash::lua2cpp::L2CFighterBas
 static POCKET_FACADE_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 #[cfg(feature = "css_slot")]
-unsafe fn pocketed_article_minted_kind(boma: *mut smash::app::BattleObjectModuleAccessor, held: i32) -> Option<i32> {
+unsafe fn pocketed_article_minted_kind(
+    boma: *mut smash::app::BattleObjectModuleAccessor,
+    held: i32,
+    just_took: bool,
+) -> Option<i32> {
     use smash::lib::lua_const::*;
     if pocket_slot_is_empty(held)
         || smash::app::lua_bind::WorkModule::get_int(boma, *FIGHTER_MURABITO_INSTANCE_WORK_ID_INT_SPECIAL_N_OBJECT_CATEGORY)
@@ -2900,7 +2912,10 @@ unsafe fn pocketed_article_minted_kind(boma: *mut smash::app::BattleObjectModule
         return None;
     }
     let id = smash::app::lua_bind::WorkModule::get_int(boma, *FIGHTER_MURABITO_INSTANCE_WORK_ID_INT_SPECIAL_N_OBJECT_ID) as u32;
-    let minted = article_kind_facade::minted_kind_of_object_id(id)?;
+    // A pocketed weapon's id reads invalid. Just as the pocket takes it, the shown weapon of that kind that just
+    // stopped is the one it took; later, another one stopping elsewhere says nothing about the pocket.
+    let live = article_kind_facade::minted_kind_of_object_id(id);
+    let minted = live.or_else(|| just_took.then(|| article_kind_facade::minted_kind_stopped_lately(held)).flatten())?;
     if custom_articles::custom_weapon_source_kind(minted) != Some(held) {
         return None;
     }
@@ -2911,6 +2926,59 @@ unsafe fn pocketed_article_minted_kind(boma: *mut smash::app::BattleObjectModule
         ));
     }
     Some(minted)
+}
+
+/// Ticks each pocket has held a weapon, counted up to POCKET_FRESH_TICKS.
+#[cfg(feature = "css_slot")]
+static POCKET_WEAPON_TICKS: [core::sync::atomic::AtomicU8; 8] = [const { core::sync::atomic::AtomicU8::new(0) }; 8];
+#[cfg(feature = "css_slot")]
+const POCKET_FRESH_TICKS: u8 = 4;
+
+/// Whether the pocket took the weapon it holds within the last POCKET_FRESH_TICKS ticks. (Its kind can't tell: it
+/// keeps the last kind after a take-out.)
+#[cfg(feature = "css_slot")]
+unsafe fn pocket_just_took_weapon(boma: *mut smash::app::BattleObjectModuleAccessor, entry: usize) -> bool {
+    use smash::lib::lua_const::*;
+    let ticks = &POCKET_WEAPON_TICKS[entry];
+    if smash::app::lua_bind::WorkModule::get_int(boma, *FIGHTER_MURABITO_INSTANCE_WORK_ID_INT_SPECIAL_N_OBJECT_CATEGORY)
+        != *BATTLE_OBJECT_CATEGORY_WEAPON
+    {
+        ticks.store(0, core::sync::atomic::Ordering::Relaxed);
+        return false;
+    }
+    let held_for = ticks.load(core::sync::atomic::Ordering::Relaxed);
+    if held_for < POCKET_FRESH_TICKS {
+        ticks.store(held_for + 1, core::sync::atomic::Ordering::Relaxed);
+    }
+    held_for < POCKET_FRESH_TICKS
+}
+
+/// The pocketer's pocket slot records (13.0.5 offsets). The take-out builds the weapon from the kind recorded here,
+/// not from POCKET_OBJECT_KIND.
+#[cfg(feature = "css_slot")]
+const POCKET_SLOTS: usize = 0x70;
+#[cfg(feature = "css_slot")]
+const POCKET_SLOT_SIZE: usize = 0x130;
+#[cfg(feature = "css_slot")]
+const POCKET_SLOT_KIND: usize = 0x38;
+#[cfg(feature = "css_slot")]
+const POCKET_SLOT_COUNT: usize = 3;
+
+/// Points the pocket slots that recorded a minted article's source kind at the minted kind, so the take-out builds it.
+#[cfg(feature = "css_slot")]
+unsafe fn retarget_pocket_slots(fighter: usize, source: i32, minted: i32) {
+    if fighter == 0 || source == minted {
+        return;
+    }
+    for slot in 0..POCKET_SLOT_COUNT {
+        let kind = (fighter + POCKET_SLOTS + slot * POCKET_SLOT_SIZE + POCKET_SLOT_KIND) as *mut i32;
+        if core::ptr::read_volatile(kind) == source {
+            core::ptr::write_volatile(kind, minted);
+            if POCKET_FACADE_LOG.load(core::sync::atomic::Ordering::Relaxed) <= 8 {
+                crate::dbg_log_public(&format!("[articlekind] pocket slot {slot} now records weapon kind {minted}"));
+            }
+        }
+    }
 }
 
 #[cfg(feature = "css_slot")]
