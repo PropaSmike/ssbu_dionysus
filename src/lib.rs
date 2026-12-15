@@ -3278,6 +3278,9 @@ static OWNER_RESOLVE_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::At
 static GENERATOR_OWNER_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 #[cfg(feature = "css_slot")]
+static BUILDING_OWNER_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "css_slot")]
 pub(crate) static ARTICLE_GENERATOR_OWNER: crate::thread_context::ThreadScopedKind =
     crate::thread_context::ThreadScopedKind::new("article_generator_owner");
 
@@ -3420,6 +3423,19 @@ pub(crate) unsafe fn article_owner_kind_by_entry(module_accessor: u64) -> Option
             );
         }
         return resolved;
+    }
+    // A weapon built outside any article generation (Villager's and Isabelle's pocket pull-out) has no links until it
+    // has its kind: both read 0, the id of entry 0's fighter, which isn't its owner. Until then it is no clone's.
+    let link = move |id: i32| smash::app::lua_bind::WorkModule::get_int(boma, id);
+    if smash::app::utility::get_kind(&mut *boma) < 0
+        && link(*smash::lib::lua_const::WEAPON_INSTANCE_WORK_ID_INT_LINK_OWNER) == 0
+        && link(*smash::lib::lua_const::WEAPON_INSTANCE_WORK_ID_INT_ACTIVATE_FOUNDER_ID) == 0
+    {
+        let n = BUILDING_OWNER_LOG.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if n < 16 {
+            dbg_log!("[ownerresolve] weapon boma={module_accessor:#x} still being built (no kind, links 0): no clone's");
+        }
+        return None;
     }
     let resolved = weapon_owner_clone_kind(
         boma,
