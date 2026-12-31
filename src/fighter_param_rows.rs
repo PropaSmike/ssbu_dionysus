@@ -558,6 +558,9 @@ macro_rules! phase_bracket {
     ($name:ident, $offset:ident) => {
         #[skyline::hook(offset = crate::game::rel($offset))]
         unsafe fn $name(object: u64) -> u64 {
+            // Sampled from the fighters because the grid has to be watched before any item exists
+            #[cfg(feature = "item_clone_backend")]
+            crate::block_grid::sample();
             let guard = enter_for_object(object as usize);
             let frame = crate::entry_groups::enter_partner_frame(object);
             let result = call_original!(object);
