@@ -35,7 +35,7 @@ const OFF_ITEM_GET_PICKABLE_ITEM_KIND: usize = 0x2098D60;
 const OFF_ITEM_GET_PICKABLE_ITEM_OBJECT_ID: usize = 0x2098D40;
 const OFF_ITEM_DEACTIVATE: usize = 0x15D4570;
 const OFF_ITEM_OBJECT_ADOPT: usize = 0x15DBB28;
-const OFF_BATTLE_OBJECT_UPDATE: usize = 0x3A84E0;
+const OFF_ITEM_PHASE_110: usize = 0x15A7730;
 pub(crate) const BATTLE_OBJECT_MODULE_TABLE: usize = 0x20;
 
 const ITEM_NRO_DISPATCHER: usize = 0x480;
@@ -64,8 +64,8 @@ const MAIN_PREFLIGHT: &[(usize, &[u32])] = &[
         &[0xF94002C8, 0xF9400908, 0xD63F0100, 0xF94002C8],
     ),
     (
-        OFF_BATTLE_OBJECT_UPDATE,
-        &[0xA9BD57F6, 0xA9014FF4, 0xA9027BFD, 0x910083FD],
+        OFF_ITEM_PHASE_110,
+        &[0xD10243FF, 0xFD001BE8, 0xA90467FA, 0xA9055FF8, 0xA90657F6],
     ),
 ];
 
@@ -797,14 +797,13 @@ unsafe fn install_status_scope() -> bool {
     })
 }
 
-#[skyline::hook(offset = crate::game::rel(OFF_BATTLE_OBJECT_UPDATE))]
-unsafe fn battle_object_update(object: *mut u8) {
-    crate::block_grid::sample();
-    let row = crate::fighter_param_rows::enter_for_object(object as usize);
+// This wraps the item's own phase and not the BattleObject update it calls (0x3a84e0)
+// This allows other mods to hook the battle object update however they like without
+// interfering with item cloning.
+#[skyline::hook(offset = crate::game::rel(OFF_ITEM_PHASE_110))]
+unsafe fn item_phase_110(object: *mut u8) -> u64 {
     if LIVE_COUNT.load(Ordering::Acquire) == 0 {
-        call_original!(object);
-        crate::fighter_param_rows::leave(row);
-        return;
+        return call_original!(object);
     }
     crate::item_params::try_fill();
     #[cfg(feature = "item_selftest")]
@@ -827,19 +826,21 @@ unsafe fn battle_object_update(object: *mut u8) {
         }
         scope
     });
-    call_original!(object);
-    crate::fighter_param_rows::leave(row);
+    let result = call_original!(object);
     if let Some(index) = scope {
         crate::item_params::leave_runtime_clone(index);
     }
+    // Looked up again because the phase can release the item
+    let identity = live_identity_of_object(object as usize);
     if let Some((_, base)) = identity {
         crate::block_grid::note_live_block(object as usize, base);
     }
     #[cfg(feature = "diag_item_work")]
-    match live_identity_of_object(object as usize) {
+    match identity {
         Some((public, base)) => crate::item_work_probe::observe(object as usize, public, base),
         None => crate::item_work_probe::observe_vanilla(object as usize),
     }
+    result
 }
 
 unsafe fn current_thread() -> usize {
@@ -3035,7 +3036,7 @@ pub fn install() {
             item_lower_creator_bridge,
             item_object_adopt,
             item_deactivate_bridge,
-            battle_object_update
+            item_phase_110
         );
         BACKEND_STATUS.fetch_or(STATUS_IDENTITY_HOOKS_READY, Ordering::AcqRel);
         if install_status_scope() {

@@ -5426,7 +5426,7 @@ fn report_clone_runtime_hooks() {
             "fighter_init_kind_bridge(0x6079d0) kind+name+kind-array bridge",
             "fighter_scoped_resource_path_hook(0x17e88d0) namespace + base fallback",
             "fighter_params(0x70c580) per-instance vl.prc payload for clone/base coexistence",
-            "fighter_param_rows(0x6867e0, 0x60b6b0, per-frame 0x3a84e0 + Fighter phases 107/109/110/111-115 at 0x614630 0x6164a0 0x616580 0x619810 0x619850 0x619890 0x61a0a0 0x3a8bc0; aux record under 0x34af10) fighter_param + fighter_param_motion row swap for direct readers",
+            "fighter_param_rows(0x6867e0, 0x60b6b0, Fighter phases 107/109/110/111-115 at 0x614630 0x6164a0 0x616580 0x619810 0x619850 0x619890 0x61a0a0 0x3a8bc0; aux record under 0x34af10) fighter_param + fighter_param_motion row swap for direct readers",
             "fighter_common_copies(accessor+0x2758 param object; binders 0x736a90 common 0x782c00 item 0x7741f0 etc 0x798540 power_up 0x761f70 effect) per-fighter copies of the six shared param files patched for clones; kind bind 0x77d100 re-patches the detached power_up object at param object+0x1b10",
             "fighter_param_ai(AI fighter update 0x34b310 for rosetta inkling brave) the AI's per-fighter pass reads a clone's own vl.prc outside the fighter's phases",
             "fighter_param_thrown(thunk 0x20a8000 + lua call 0x20a81b4 for thrown_offset 0x720f90; entry hooks 0x7210e0 donkey 0x7211a0 ridley 0x721380 gaogaen 0x721240 diddy 0x7212e0 mii 0x721430 demon_command 0x7214d0 demon_special_lw) hold offsets adjusted for clones at the accessor",
